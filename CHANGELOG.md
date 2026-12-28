@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tests/test_labels.py` unit tests; smoke checks `faceted-labels`, `labels-helper`, `labels-unit-tests` and `eval-spec`; both install fixtures (default and SCHEMA 2.0) now carry omitted, empty and populated `labels` plus `tasks/labels.yml`, and must pass `atlas compile`, `labels.py validate` and `labels.py recall`.
 - Package-root `evals/eval.yaml` (Vally 1.4): 12 offline capability and adversarial scenarios with synthetic fixture stores.
 - Migrate Checklist F (optional label adoption).
+- Review hardening for `scripts/labels.py`: dependency pointer paths resolve only against the reached owner's folder (escapes, missing or other folders stay unresolved and block); every `relates_to` `kind` must be a non-empty string (`relates-to-kind`); unconstructable YAML scalars (`2026-02-30`, `!!int invalid`) are diagnostics, never tracebacks; an explicit `--taxonomy` symlink is rejected; each reached folder is enumerated once per walk; `apply_label_patch(present=False)` validates omitted labels. Write paths load the taxonomy and check required facets even when no labels are requested.
 
 ### Changed
 

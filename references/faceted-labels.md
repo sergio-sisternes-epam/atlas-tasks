@@ -89,7 +89,7 @@ facets:
 | `facets.<f>.values` | list of kebab-case values | `[]` | Allowed values of a closed facet. Must be non-empty when `open_values` is `false`. |
 | `facets.<f>.open_values` | boolean | `false` | `true` allows any valid value. Contradicts a non-empty `values` list. |
 
-The taxonomy fails closed (helper exit `2`; write paths stop) when it is empty, unreadable, a symlink, not a mapping, has an unknown key at either level, has `version` other than integer `1`, a non-positive, float, string or boolean cap, a missing or unknown `cardinality`, duplicate or malformed values, a closed facet without values, `open_values: true` with values, a reserved facet name (`status`, `task-status`, `blocked`), a lifecycle value in `stage`/`workflow`/`state`, a reserved `flat_allowed` entry, more `required` facets than the cap, or any strict-YAML violation (duplicate keys, anchors/aliases, `<<` merge keys, tags other than plain YAML scalars, sequences and mappings). Only a genuinely **absent** file means unconfigured mode.
+The taxonomy fails closed (helper exit `2`; write paths stop) when it is empty, unreadable, a symlink, not a mapping, has an unknown key at either level, has `version` other than integer `1`, a non-positive, float, string or boolean cap, a missing or unknown `cardinality`, duplicate or malformed values, a closed facet without values, `open_values: true` with values, a reserved facet name (`status`, `task-status`, `blocked`), a lifecycle value in `stage`/`workflow`/`state`, a reserved `flat_allowed` entry, more `required` facets than the cap, or any strict-YAML violation (duplicate keys, anchors/aliases, `<<` merge keys, tags other than plain YAML scalars, sequences and mappings, or a scalar that cannot be constructed such as `2026-02-30` or `!!int invalid`). Only a genuinely **absent** file means unconfigured mode.
 
 ### Unconfigured store (no `tasks/labels.yml`)
 
@@ -168,11 +168,12 @@ Existing malformed data is never resolved by picking a winner: if a task already
 
 ### 6.2 Path specifics
 
-- **add:** validate labels with every other input before writing anything. Never write `labels` on a new task list.
-- **update:** label patches follow 6.1. A `task_status` change re-checks required facets for the new status in the same write. Reject `labels` on a `type: task-list` target.
-- **complete:** keep `labels` unchanged. No backfill is needed.
+- **add:** validate the resulting labels with every other input before writing anything — also when no labels were requested: an omitted list counts as `[]`, so a new `open` task in a store with a `required` facet is rejected until the request supplies it. Never write `labels` on a new task list.
+- **update:** label patches follow 6.1. Every write to a task validates its resulting labels (omitted counts as `[]`), so a `task_status` change — including a reopen with no label patch — re-checks required facets for the new status in the same write. Reject `labels` on a `type: task-list` target.
+- **complete:** keep `labels` unchanged. No backfill is needed: `done` / `cancelled` are exempt from missing required facets (omitted or empty `labels` included); invalid tokens still fail.
+- Every task write path loads `tasks/labels.yml` before its first mutation, whether or not the request carries labels. A malformed or unreadable taxonomy stops the write.
 - **Label-only edits** rewrite only the task pointer's frontmatter: no rename, no folder move, no list or root change, and no refresh of a list folder's generated `index.md` (pin 23 refreshes only on membership, title or folder changes).
-- After any labelled write, run `python3 <skill>/scripts/labels.py validate --root <root>`; a non-zero exit means the write is not done.
+- After any task write (labelled or not), run `python3 <skill>/scripts/labels.py validate --root <root>`; a non-zero exit means the write is not done. The validator applies required facets to omitted and empty `labels` as well.
 
 ## 7. Recall
 
@@ -184,6 +185,7 @@ python3 <skill>/scripts/labels.py recall --root <root> --label area/auth --label
 
 - Discovery is the pointer walk from `tasks/index.md` (pin 20). Never a store-wide scan, generated indexes, body links or dependency edges.
 - `blocked` is derived over the **complete** reachable task registry **before** filters apply: a matching task stays blocked by a non-matching open task. Remote, unmounted, unreachable, task-list or malformed dependency targets are unresolved and block (pin 9 fail-closed). No implicit foreign mount.
+- Dependency targets resolve by identity (`atlas://<atlas_id>/tasks/<ULID>` or a bare ULID) or by a store-relative pointer path such as `tasks/<ULID>-<name>.md`. A pointer path counts only when its folder is the folder that physically owns the reached task; inside that folder a stale `<name>` still matches by ULID prefix (pin 20). Absolute paths, `.` / `..` / empty segments, backslashes, another folder, or a missing folder stay unresolved and block, even when the basename carries a reachable ULID.
 - Show title + ULID, `task_status`, derived blocked and labels. Never body prose or a file-safe name as identity.
 
 ## 8. `scripts/labels.py` contract
@@ -199,7 +201,7 @@ labels.py recall   --root <atlas-root> [--taxonomy <path>] [--label <token>]...
 | Option | Meaning |
 |---|---|
 | `--root` | Atlas root holding `CONTRACT.json` (or, when absent, `SCHEMA.json`) and `tasks/index.md`. |
-| `--taxonomy` | Use this taxonomy file instead of `<root>/tasks/labels.yml`. A missing explicit file exits `2`; it is never treated as unconfigured. Useful for dry-running a proposed taxonomy (section 9). |
+| `--taxonomy` | Use this taxonomy file instead of `<root>/tasks/labels.yml`. A missing, symlinked or non-regular explicit file exits `2`; it is never treated as unconfigured. Useful for dry-running a proposed taxonomy (section 9). |
 | `--label` | Exact token match; repeat for AND. Must itself be a valid, non-reserved token. |
 | `--facet` | Exact facet component (`area` matches `area/x`, not `area-auth/x` or flat `areas`); repeat for AND. |
 | `--status` | One of the four `task_status` values. Anything else (`blocked`, `duplicate`) exits `2`. |
@@ -250,7 +252,7 @@ The walk starts at `tasks/index.md` and follows only `tasks` URIs. It fails (exi
 - the filename is not `<ULID>-<file-safe-name>.md` (task) or `<ULID>-<name>/<ULID>-<name>.task-list.md` (list);
 - frontmatter is missing, not strict YAML, or not a mapping; `type` is not `task`/`task-list` or disagrees with the physical shape; `task_id` differs from the pointer;
 - `task_list` is not reciprocal (a loose task stores the root URI or another list; a listed task or nested list names a different parent);
-- a task list carries `labels`; a task has an invalid `task_status`, a stored `blocked` key, or malformed `relates_to`.
+- a task list carries `labels`; a task has an invalid `task_status`, a stored `blocked` key, or malformed `relates_to` (not a list of mappings, a relationship whose `kind` is missing, not a string, empty, or a near-miss of `dependency` such as `Dependency`, or a dependency without a string `path`).
 
 A broken branch fails the run even when it would not match the recall filter: a partial result looks complete and is never printed.
 
@@ -268,7 +270,7 @@ Each problem is one stderr line `error: <store-relative path>: <code>: <message>
 | `pointer-uri`, `pointer-foreign`, `pointer-self-link`, `pointer-cycle`, `pointer-duplicate`, `pointer-broken`, `pointer-ambiguous`, `pointer-symlink`, `pointer-unreadable`, `filename-shape` | Pointer resolution |
 | `page-unreadable`, `frontmatter-missing`, `frontmatter-yaml`, `frontmatter-not-mapping` | Page parsing |
 | `member-type`, `member-kind`, `member-task-id`, `membership-disagree`, `membership-root-uri` | Member identity and reciprocity |
-| `task-title`, `task-status`, `task-blocked-field`, `relates-to-type`, `dependency-path` | Task fields the helper relies on |
+| `task-title`, `task-status`, `task-blocked-field`, `relates-to-type`, `relates-to-kind`, `dependency-path` | Task fields the helper relies on |
 
 ## 9. Staged adoption for an existing store
 

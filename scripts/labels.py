@@ -117,7 +117,13 @@ class StrictLoader(yaml.SafeLoader):
             raise StrictYAMLError(f"YAML merge keys (<<) are not allowed{_at(node.start_mark)}")
         if node.tag not in ALLOWED_YAML_TAGS:
             raise StrictYAMLError(f"unsupported YAML tag {node.tag}{_at(node.start_mark)}")
-        return super().construct_object(node, deep=deep)
+        try:
+            return super().construct_object(node, deep=deep)
+        except (ValueError, TypeError, OverflowError, LookupError) as e:
+            # PyYAML scalar constructors (an impossible date, `!!int invalid`, `!!bool maybe`)
+            # raise plain ValueError/KeyError; report them as YAML errors so callers fail closed.
+            raise StrictYAMLError(f"invalid {node.tag.rsplit(':', 1)[-1]} value {node.value!r}{_at(node.start_mark)}: "
+                                  f"{_one_line(e)}") from None
 
     def construct_mapping(self, node, deep=False):
         if isinstance(node, yaml.MappingNode):
@@ -137,8 +143,11 @@ class StrictLoader(yaml.SafeLoader):
 
 
 def strict_load(text: str):
-    """Parse one YAML document with StrictLoader. Raises yaml.YAMLError."""
-    return yaml.load(text, Loader=StrictLoader)  # noqa: S506 - StrictLoader subclasses SafeLoader
+    """Parse one YAML document with StrictLoader. Raises yaml.YAMLError (never a bare ValueError)."""
+    try:
+        return yaml.load(text, Loader=StrictLoader)  # noqa: S506 - StrictLoader subclasses SafeLoader
+    except (ValueError, TypeError, OverflowError, LookupError) as e:
+        raise StrictYAMLError(f"invalid YAML scalar: {_one_line(e)}") from None
 
 
 def _one_line(err: Exception) -> str:
@@ -298,8 +307,12 @@ def load_taxonomy(root: Path, explicit: str | None) -> Taxonomy:
     if explicit is not None:
         path = Path(explicit)
         source = explicit
-        if not path.is_file():
+        if path.is_symlink():
+            raise TaxonomyError(f"--taxonomy {explicit}: symlinks are not followed")
+        if not path.exists():
             raise TaxonomyError(f"--taxonomy {explicit}: file not found")
+        if not path.is_file():
+            raise TaxonomyError(f"--taxonomy {explicit}: not a regular file")
     else:
         path = root / "tasks" / TAXONOMY_FILE
         source = f"tasks/{TAXONOMY_FILE}"
@@ -370,7 +383,8 @@ def label_problems(raw, *, present: bool = True, task_status=None, taxonomy: Tax
     return problems
 
 
-def apply_label_patch(current, *, add=(), remove=(), replace=None, task_status=None, taxonomy: Taxonomy = UNCONFIGURED) -> list[str]:
+def apply_label_patch(current, *, present: bool = True, add=(), remove=(), replace=None, task_status=None,
+                      taxonomy: Taxonomy = UNCONFIGURED) -> list[str]:
     """Reference semantics for add/update label writes (pin 24).
 
     1. Validate the request on its own (no partial merge): tokens, duplicates,
@@ -378,9 +392,14 @@ def apply_label_patch(current, *, add=(), remove=(), replace=None, task_status=N
     2. Merge: `replace` sets the whole list; otherwise drop `remove`, then each
        added single-select token replaces any existing value of its facet.
     3. Validate the final state (cap, taxonomy, required facets for the
-       resulting task_status) and return it in canonical order.
+       resulting task_status) and return it in canonical order. This step runs
+       even for an empty request: a new task with no labels, a status-only change
+       or a reopen must still satisfy required facets. Pass `present=False` when
+       the task omits `labels` (it is treated as `[]`).
     Raises LabelPatchError and returns nothing when any step fails.
     """
+    if not present:
+        current = []
     add, remove = list(add), list(remove)
     if replace is not None and (add or remove):
         raise LabelPatchError([("label-patch", "use either a full replacement or add/remove, not both")])
@@ -517,25 +536,38 @@ def _inside(root: Path, p: Path) -> bool:
     return True
 
 
-def _entries(folder: Path, ulid: str) -> list[Path]:
-    """Entries in an already-reached folder whose name starts with this ULID (pin 20 prefix match)."""
-    out = []
+def _prefix_index(folder: Path) -> dict[str, list[Path]]:
+    """One pass over an already-reached folder: 26-char ULID prefix -> candidate entries (pin 20 prefix match).
+
+    Only entries a pointer could own are kept (symlinks, folders, `.md` files). Lookups still
+    happen only for ULIDs named by a pointer; the index never discovers pages on its own.
+    """
+    out: dict[str, list[Path]] = {}
     for p in sorted(folder.iterdir(), key=lambda x: x.name):
         n = p.name
-        if not n.startswith(ulid) or (len(n) > 26 and n[26] not in "-."):
+        if len(n) < 26 or (len(n) > 26 and n[26] not in "-."):
             continue
         if p.is_symlink() or p.is_dir() or n.endswith(".md"):
-            out.append(p)
+            out.setdefault(n[:26], []).append(p)
     return out
 
 
-def resolve_member(root: Path, folder: Path, ulid: str) -> tuple[Path, str]:
-    """The single physical owner of ULID inside folder: (task file, 'task') or (list file, 'list')."""
+def resolve_member(root: Path, folder: Path, ulid: str, cache: dict | None = None) -> tuple[Path, str]:
+    """The single physical owner of ULID inside folder: (task file, 'task') or (list file, 'list').
+
+    `cache` (folder -> prefix index) lets one walk enumerate each reached folder once.
+    """
     rel_folder = folder.relative_to(root).as_posix() + "/"
     try:
-        cands = _entries(folder, ulid)
+        if cache is None:
+            index = _prefix_index(folder)
+        else:
+            index = cache.get(folder)
+            if index is None:
+                index = cache[folder] = _prefix_index(folder)
     except OSError as e:
         raise PageError("pointer-unreadable", f"cannot read {rel_folder}: {_one_line(e)}") from None
+    cands = index.get(ulid, [])
     if not cands:
         raise PageError("pointer-broken", f"no physical owner for {ulid} in {rel_folder}")
     if len(cands) > 1:
@@ -600,6 +632,7 @@ def walk_store(root: Path, atlas_id: str) -> Walk:
         issue("tasks/index.md", "labels-on-task-list", "labels are task-only; remove `labels` from task lists (including `labels: []`)")
     w.list_count = 1
     reached = {m.group(2): "tasks/index.md"}
+    folders: dict[Path, dict[str, list[Path]]] = {}
     queue: deque = deque([(index, meta, root_uri, ())])
     while queue:
         list_file, list_meta, list_uri, ancestors = queue.popleft()
@@ -630,7 +663,7 @@ def walk_store(root: Path, atlas_id: str) -> Walk:
                 continue
             reached[ulid] = lrel
             try:
-                path, kind = resolve_member(root, list_file.parent, ulid)
+                path, kind = resolve_member(root, list_file.parent, ulid, folders)
             except PageError as e:
                 issue(lrel, e.code, f"{uri}: {e}")
                 continue
@@ -690,7 +723,14 @@ def _task_record(mrel: str, ulid: str, uri: str, meta: dict, back, issue) -> Tas
         if not isinstance(edge, dict):
             issue(mrel, "relates-to-type", f"relates_to entry {edge!r} is not a {{path, kind}} mapping")
             continue
-        if edge.get("kind") == "dependency":
+        kind = edge.get("kind")
+        if not isinstance(kind, str) or not kind.strip():
+            issue(mrel, "relates-to-kind", f"relates_to entry {edge!r} needs a non-empty string `kind`")
+            continue
+        if kind != "dependency" and kind.strip().lower() == "dependency":
+            issue(mrel, "relates-to-kind", f"relates_to kind {kind!r} is not exactly `dependency`; fix it rather than ignore the edge")
+            continue
+        if kind == "dependency":
             target = edge.get("path")
             if not isinstance(target, str) or not target.strip():
                 issue(mrel, "dependency-path", f"dependency edge has no string path: {edge!r}")
@@ -709,7 +749,11 @@ def check_labels(w: Walk, taxonomy: Taxonomy) -> None:
 # Derived blocked (pin 9) and recall
 # ---------------------------------------------------------------------------
 def dependency_ulid(ref: str, atlas_id: str) -> str | None:
-    """Same-Atlas target ULID for a dependency path; None for remote or malformed targets."""
+    """Same-Atlas target ULID named by a dependency reference; None for remote or malformed targets.
+
+    This only extracts the ULID. A store-relative pointer path must still match the
+    reached physical owner's folder (see resolve_dependency) before it counts.
+    """
     ref = ref.strip()
     m = TASK_URI_RE.match(ref)
     if m:
@@ -722,19 +766,54 @@ def dependency_ulid(ref: str, atlas_id: str) -> str | None:
     return None
 
 
+def _pointer_folder(ref: str) -> str | None:
+    """Store-relative folder of a pointer path, or None when the path is not canonical.
+
+    Rejects absolute paths, backslashes and `.`/`..`/empty segments so a reference can
+    never escape --root or name a folder by an alias.
+    """
+    if "\\" in ref or ref.startswith("/"):
+        return None
+    parts = ref.split("/")
+    if any(seg in ("", ".", "..") for seg in parts):
+        return None
+    return "/".join(parts[:-1])
+
+
+def resolve_dependency(ref: str, w: Walk) -> TaskRecord | None:
+    """The reachable task a dependency reference names, or None (unresolved, blocks).
+
+    `atlas://` ids and bare ULIDs resolve by identity. A pointer path resolves only when its
+    folder is the folder that physically owns the reached task; within that folder the
+    basename may be stale (pin 20 ULID-prefix match). A path outside --root, in another or a
+    missing folder, or that merely shares the ULID in its basename stays unresolved.
+    """
+    target = dependency_ulid(ref, w.atlas_id)
+    other = w.tasks.get(target) if target else None
+    if other is None:
+        return None
+    ref = ref.strip()
+    if TASK_URI_RE.match(ref) or ULID_RE.match(ref):
+        return other
+    folder = _pointer_folder(ref)
+    if folder is None or folder != other.path.rsplit("/", 1)[0]:
+        return None
+    return other
+
+
 def derive_blocked(w: Walk) -> dict[str, list[dict]]:
     """ULID -> blocking dependencies over the complete reachable registry.
 
     A dependency blocks while its target task is open or in_progress. A target
-    that is remote (never mounted implicitly), unreachable, a task list, or
-    malformed is unresolved and blocks (fail closed).
+    that is remote (never mounted implicitly), unreachable, a task list,
+    malformed, or a pointer path that does not resolve to the reached owner's
+    folder is unresolved and blocks (fail closed).
     """
     out: dict[str, list[dict]] = {}
     for ulid, rec in w.tasks.items():
         blockers = []
         for ref in rec.dependencies:
-            target = dependency_ulid(ref, w.atlas_id)
-            other = w.tasks.get(target) if target else None
+            other = resolve_dependency(ref, w)
             if other is None:
                 blockers.append({"target": ref, "state": "unresolved"})
             elif is_active(other.task_status):

@@ -496,6 +496,19 @@ class PatchSemanticsTest(unittest.TestCase):
         self.assert_rejected([True, "type/bug"], "labels-type", add=["area/api"])
         self.assertEqual(self.patch([True, "type/bug"], replace=["type/bug"]), ["type/bug"])
 
+    def test_omitted_or_empty_labels_still_check_required_facets(self):
+        # An add or status-only update that requests no labels still validates the resulting list.
+        for current, present in ((None, False), ([], True)):
+            with self.subTest(present=present):
+                for status in ("open", "in_progress"):
+                    with self.assertRaises(L.LabelPatchError) as cm:
+                        self.patch(current, present=present, task_status=status)
+                    self.assertEqual(codes(cm.exception.problems), {"label-required"})
+                for status in ("done", "cancelled"):
+                    self.assertEqual(self.patch(current, present=present, task_status=status), [])
+                self.assertEqual(self.patch(current, present=present, add=["type/bug"]), ["type/bug"])
+        self.assertEqual(L.apply_label_patch(None, present=False, task_status="open"), [], "unconfigured: nothing required")
+
     def test_result_is_canonical(self):
         out = L.apply_label_patch(["type/bug"], add=["area/backend", "area-auth/service"], task_status="open")
         self.assertEqual(out, ["area-auth/service", "area/backend", "type/bug"])
@@ -521,6 +534,14 @@ class StrictYamlTest(unittest.TestCase):
         for name, text in bad.items():
             with self.subTest(name), self.assertRaises(L.yaml.YAMLError):
                 L.strict_load(text)
+
+    def test_invalid_scalar_values_raise_yaml_errors_not_value_errors(self):
+        for text in ("labels: [2026-02-30]\n", "version: !!int invalid\n", "x: !!float nope\n", "x: !!bool maybe\n",
+                     "x: 2026-13-01\n", "x: !!timestamp 2026-02-30\n"):
+            with self.subTest(text), self.assertRaises(L.yaml.YAMLError):
+                L.strict_load(text)
+        with self.assertRaises(L.TaxonomyError):
+            L.parse_taxonomy("version: !!int invalid\n", "tasks/labels.yml")
 
     def test_plain_documents_load(self):
         doc = L.strict_load("labels: [area/auth, '123', \"on\"]\ncreated: 2026-01-01\nn: null\n")
@@ -736,6 +757,49 @@ class WalkTest(StoreCase):
         self.store.task(T1, "blocker", labels=[], extra=["relates_to:", "  - kind: dependency"])
         self.assert_invalid("dependency-path")
 
+    def test_relationship_kind_must_be_a_non_empty_string(self):
+        self.store.task(T1, "blocker", status="done", labels=[])
+        for kind in ("[dependency]", "null", "''", "' '", "42", "{a: dependency}", "Dependency", "' dependency'", None):
+            with self.subTest(kind=kind):
+                edge = [f"  - path: {uri(T1)}"] + ([f"    kind: {kind}"] if kind is not None else [])
+                self.store.task(T2, "waiter", folder=LIST_DIR, task_list=LIST, status="in_progress",
+                                labels=["area/auth"], extra=["relates_to:", *edge])
+                self.assert_invalid("relates-to-kind")
+                proc = self.run_cli("recall", "--json")
+                self.assert_exit(proc, 1, "relates-to-kind")
+                self.assertEqual(proc.stdout, "", "malformed relationships never yield an unblocked result")
+        self.store.task(T2, "waiter", folder=LIST_DIR, task_list=LIST, status="in_progress", labels=["area/auth"],
+                        extra=["relates_to:", f"  - path: {uri(T1)}", "    kind: duplicate"])
+        self.assert_exit(self.run_cli("validate"), 0)
+
+    def test_invalid_scalar_in_frontmatter_is_a_diagnostic(self):
+        self.store.task(T1, "blocker", labels="[2026-02-30]")
+        proc = self.assert_invalid("frontmatter-yaml")
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn(f"{T1}-blocker.md", proc.stderr)
+
+    def test_each_reached_folder_is_enumerated_once(self):
+        many = [f"01J8E3M{i:019d}" for i in range(40)]
+        self.store.root_index([LIST, T1, T3, *many])
+        for u in many:
+            self.store.task(u, "bulk-item", labels=[])
+        calls = []
+        real = L._prefix_index
+
+        def counting(folder):
+            calls.append(folder)
+            return real(folder)
+
+        L._prefix_index = counting
+        try:
+            w = L.walk_store(self.root.resolve(), AID)
+        finally:
+            L._prefix_index = real
+        self.assertEqual(w.issues, [])
+        self.assertEqual(len(w.tasks), 4 + len(many))
+        self.assertEqual(len(calls), len(set(calls)), "a reached folder is listed at most once per walk")
+        self.assertEqual(len(calls), 3, "tasks/, the list folder and the nested list folder")
+
     def test_commands_are_read_only(self):
         self.store.taxonomy("version: 1\nallow_unknown_facets: true\n")
         before = self.store.snapshot()
@@ -842,6 +906,32 @@ class CliContractTest(StoreCase):
             proc = self.run_cli(cmd, "--taxonomy", str(self.tmp / "nope.yml"))
             self.assert_exit(proc, 2)
             self.assertIn("--taxonomy", proc.stderr)
+
+    def test_explicit_symlinked_taxonomy_exit_2(self):
+        real = self.tmp / "real-labels.yml"
+        real.write_text("version: 1\nallow_unknown_facets: true\n")
+        self.assert_exit(self.run_cli("validate", "--taxonomy", str(real)), 0)
+        for link in (self.tmp / "link-labels.yml", self.root / "tasks" / "labels.yml"):
+            with self.subTest(link=link.name):
+                link.symlink_to(real)
+                for cmd in ("validate", "recall"):
+                    proc = self.run_cli(cmd, "--taxonomy", str(link))
+                    self.assert_exit(proc, 2)
+                    self.assertIn("symlinks are not followed", proc.stderr)
+                link.unlink()
+        (self.tmp / "dir-labels.yml").mkdir()
+        proc = self.run_cli("validate", "--taxonomy", str(self.tmp / "dir-labels.yml"))
+        self.assert_exit(proc, 2)
+        self.assertIn("not a regular file", proc.stderr)
+
+    def test_invalid_taxonomy_scalar_exit_2_without_traceback(self):
+        for text in ("version: !!int invalid\n", "version: 1\nflat_allowed: [2026-02-30]\n"):
+            with self.subTest(text):
+                self.store.taxonomy(text)
+                proc = self.run_cli("validate")
+                self.assert_exit(proc, 2)
+                self.assertIn("tasks/labels.yml: malformed YAML", proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
 
     def test_explicit_taxonomy_for_staged_adoption_is_read_only(self):
         proposed = self.tmp / "proposed-labels.yml"
@@ -961,6 +1051,33 @@ class CliContractTest(StoreCase):
                 self.store.task(T1, "blocker", status="done", labels=[])
                 self.store.task(T2, "waiter", folder=LIST_DIR, task_list=LIST, status="open", labels=["area/auth"], deps=[target])
                 self.assertFalse(self.recall_json("--label", "area/auth")["tasks"][0]["blocked"])
+
+    def test_dependency_pointer_path_must_name_the_owner_folder(self):
+        self.store.task(T1, "blocker", status="done", labels=[])
+        self.store.task(T4, "deep", folder=LIST2_DIR, task_list=LIST2, status="done")
+        unresolved = (
+            f"../../outside/tasks/{T1}-blocker.md",
+            f"missing-folder/{T1}-blocker.md",
+            f"{LIST_DIR}/{T1}-blocker.md",
+            f"tasks/../tasks/{T1}-blocker.md",
+            f"./tasks/{T1}-blocker.md",
+            f"tasks//{T1}-blocker.md",
+            f"/tasks/{T1}-blocker.md",
+            f"{T1}-blocker.md",
+            f"tasks/{T4}-deep.md",
+            f"{LIST_DIR}/{T4}-deep.md",
+        )
+        for target in unresolved:
+            with self.subTest(target):
+                self.store.task(T2, "waiter", folder=LIST_DIR, task_list=LIST, status="open", labels=["area/auth"], deps=[target])
+                row = self.recall_json("--label", "area/auth")["tasks"][0]
+                self.assertTrue(row["blocked"])
+                self.assertEqual(row["blocking_dependencies"], [{"target": target, "state": "unresolved"}])
+        for target in (f"tasks/{T1}-old-title.md", f"{LIST2_DIR}/{T4}-deep.md", f"{LIST2_DIR}/{T4}-renamed.md"):
+            with self.subTest(target):
+                self.store.task(T2, "waiter", folder=LIST_DIR, task_list=LIST, status="open", labels=["area/auth"], deps=[target])
+                self.assertFalse(self.recall_json("--label", "area/auth")["tasks"][0]["blocked"],
+                                 "a stale basename in the correct folder still resolves")
 
     def test_labels_never_affect_blocked(self):
         self.store.task(T2, "waiter", folder=LIST_DIR, task_list=LIST, status="open", labels=["area/unblocked"])
