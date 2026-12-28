@@ -1,3 +1,7 @@
 
 # APM dependencies
 apm_modules/
+
+# Python bytecode (tests and helpers)
+__pycache__/
+*.pyc

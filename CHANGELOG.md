@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
+### Added
+
+- Optional faceted `labels` on `type: task` pointers (pin 24): `<facet>/<value>` or flat lowercase kebab-case tokens, stored as real YAML strings, unique, in ascending ASCII order, at most `max_labels_per_task` (default 5; flat and faceted count equally).
+- Always-on reserved-token guard: `status/*` and `task-status/*`, any exact `blocked` component (`blocked`, `<facet>/blocked`, `blocked/*`; substrings such as `area/unblocked` stay valid), and lifecycle values flat or under `stage/*`, `workflow/*`, `state/*`.
+- Optional store taxonomy `tasks/labels.yml` (`version: 1`): `single` / `multi` facets, closed `values` or `open_values`, `required` facets enforced on `open` / `in_progress` tasks only, `allow_unknown_facets`, `allow_flat` and `flat_allowed`. Parsed strictly; malformed files fail closed.
+- `scripts/labels.py validate|recall --root <root> [--taxonomy <path>]`: read-only helper (Python 3 + PyYAML) with a strict YAML loader (no duplicate keys, anchors, aliases, merge keys or unsupported tags), a pin 22 compliance walk from `tasks/index.md`, exact `--label` (AND), `--facet` and `--status` filters, deterministic `--json`, derived blocked over every reachable task before filtering, and exit codes `0` valid / `1` invalid data / `2` usage, root or taxonomy error.
+- `references/faceted-labels.md`: token rules, taxonomy schema, atomic single-select patch semantics, required facets and staged adoption, and the helper contract.
+- `tests/test_labels.py` unit tests; smoke checks `faceted-labels`, `labels-helper`, `labels-unit-tests` and `eval-spec`; both install fixtures (default and SCHEMA 2.0) now carry omitted, empty and populated `labels` plus `tasks/labels.yml`, and must pass `atlas compile`, `labels.py validate` and `labels.py recall`.
+- Package-root `evals/eval.yaml` (Vally 1.4): 12 offline capability and adversarial scenarios with synthetic fixture stores.
+- Migrate Checklist F (optional label adoption).
+
+### Changed
+
+- Paths `add`, `update`, `complete`, `list`, `help` and `getting-started` document labels: task-list pages reject `labels`, `complete` keeps them, label-only edits never rename, move or regenerate a list folder `index.md`, and `list` filters through `scripts/labels.py recall`.
+
+### Not changed
+
+- `SCHEMA.overlay.json` (contract keys only; SCHEMA 1.0 and 2.0 installs unaffected), the four-value `task_status`, derived blocked from `relates_to` `kind: dependency`, task-list membership, identity and filenames. Stores without labels need no migration.
+
+## [0.7.1] - 2026-11-14
+
 ### Added
 
 - Add an additional supported package target.
@@ -167,7 +190,10 @@ First public release. No behaviour change.
   removed nested `.apm/skills/atlas-todo/`).
 - Aligned `apm.yml` version with skill metadata at `"0.2.0"`.
 
-[Unreleased]: https://github.com/sergio-sisternes-epam/atlas-tasks/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/sergio-sisternes-epam/atlas-tasks/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.8.0
+[0.7.1]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.7.1
+[0.7.0]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.7.0
 [0.6.3]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.6.3
 [0.6.2]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.6.2
 [0.6.1]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.6.1

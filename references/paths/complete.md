@@ -23,8 +23,8 @@ Load `references/paths/activation.md` first. Card `path: complete`.
 ## Steps
 
 1. Resolve the task pointer by walking from `tasks/index.md` (ULID-prefix match only inside the reached folder).
-2. Set `task_status: done` on the pointer. Keep `body_path`, `related_node`, `assignees`, `parent`, `sub_tasks`, `task_list`, and `relates_to`.
-3. Refresh display rows on the owning list / root if maintained as a table; recompute derived blocked for waiters that depended on this task when refreshing.
+2. Set `task_status: done` on the pointer. Keep `body_path`, `related_node`, `assignees`, `parent`, `sub_tasks`, `task_list`, `relates_to`, and `labels` exactly as they are (pin 24). Completion needs no label backfill: `done` tasks are exempt from missing `required` facets. Do not add a `done`, `status/*` or `blocked` label — `task_status` is the lifecycle.
+3. Refresh display rows on the owning list / root if maintained as a table; recompute derived blocked for waiters that depended on this task when refreshing. Completion does not change membership or title, so it never regenerates a list folder's `index.md`.
 4. Compile green.
 5. Do **not** delete body or pointer unless the user asked to cancel/remove (use **update** for `cancelled`, including duplicate → `cancelled` + `relates_to`).
 
@@ -33,4 +33,5 @@ Load `references/paths/activation.md` first. Card `path: complete`.
 - Creating a new task or task list
 - Dumping body prose into the index
 - Setting `task_status: blocked`
+- Adding, removing or reordering labels (use **update**)
 - Writing `depends_on`, `display_slug`, or `members`

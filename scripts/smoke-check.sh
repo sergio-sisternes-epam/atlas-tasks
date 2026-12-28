@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deterministic smokes for atlas-tasks (v0.7.1 — recall alias + task lists; contract-key-only overlay).
+# Deterministic smokes for atlas-tasks (v0.8.0 — faceted labels; recall alias + task lists; contract-key-only overlay).
 # Usage:
 #   smoke-check.sh <atlas-tasks-package-root>
 #   smoke-check.sh <atlas-tasks-package-root> --check <name>
@@ -14,6 +14,7 @@
 #               list-link-does-not-copy-tasks | rename-keeps-ulid-uri |
 #               member-lives-in-list-folder | membership-both-sides | filename-ulid-and-name |
 #               recall-alias | no-mandatory-notes-or-vault-tool | list-folder-index |
+#               faceted-labels | labels-unit-tests | labels-helper | eval-spec |
 #               (default: all)
 set -euo pipefail
 PKG_ROOT="${1:-}"
@@ -65,7 +66,7 @@ if [[ -z "$CHECK_ONLY" ]]; then
   grep -q '"contribution_id": "atlas-tasks"' "$OVERLAY" || fail "bad contribution_id"
   [[ ! -d "$SKILL/contributions/atlas-todo" ]] || fail "legacy contributions/atlas-todo must be absent"
   grep -qE '^name: atlas-tasks$' "$SKILL/SKILL.md" || fail "SKILL name must be atlas-tasks"
-  grep -qE 'version: "0\.7\.1"' "$PKG_ROOT/apm.yml" || fail "apm.yml version must be 0.7.1"
+  grep -qE 'version: "0\.8\.0"' "$PKG_ROOT/apm.yml" || fail "apm.yml version must be 0.8.0"
   python3 - <<PY || fail "overlay extend-not-replace"
 import json,sys
 o=json.load(open("$OVERLAY"))
@@ -744,9 +745,9 @@ run_check() {
 # ---------------------------------------------------------------------------
 check_package_identity() {
   grep -qE '^name: atlas-tasks$' "$PKG_ROOT/apm.yml" || fail "apm.yml name"
-  grep -qE 'version: "0\.7\.1"' "$PKG_ROOT/apm.yml" || fail "apm.yml version"
+  grep -qE 'version: "0\.8\.0"' "$PKG_ROOT/apm.yml" || fail "apm.yml version"
   grep -qE '^name: atlas-tasks$' "$SKILL/SKILL.md" || fail "SKILL name"
-  grep -qE 'version: "0\.7\.1"' "$SKILL/SKILL.md" || fail "SKILL version"
+  grep -qE 'version: "0\.8\.0"' "$SKILL/SKILL.md" || fail "SKILL version"
   [[ -d "$SKILL/contributions/atlas-tasks" ]] || fail "missing contributions/atlas-tasks"
   [[ ! -d "$SKILL/contributions/atlas-todo" ]] || fail "legacy contributions/atlas-todo present"
   [[ -f "$SKILL/references/paths/migrate.md" ]] || fail "missing migrate path"
@@ -772,7 +773,7 @@ check_package_identity() {
   if grep -nE 'self-reference per skill|may omit or self-reference' "$README_CONTRIB" "$SKILL/references/paths/add.md" 2>/dev/null; then
     fail "docs still allow root task_list self-reference"
   fi
-  pass "package-identity: atlas-tasks 0.7.1"
+  pass "package-identity: atlas-tasks 0.8.0"
 }
 run_check package-identity check_package_identity
 
@@ -834,6 +835,187 @@ PY
   pass "list-folder-index: YAML-safe quoting, flow/unindented sequences, unresolved pointer and bad --list fail closed"
 }
 run_check list-folder-index check_list_folder_index
+
+# ---------------------------------------------------------------------------
+# v0.8 pin 24: faceted labels
+# ---------------------------------------------------------------------------
+check_faceted_labels() {
+  [[ -x "$SKILL/scripts/labels.py" ]] || fail "scripts/labels.py missing or not executable"
+  local REF="$SKILL/references/faceted-labels.md" needle
+  [[ -f "$REF" ]] || fail "references/faceted-labels.md missing"
+  grep -Fq '24. **Faceted labels (v0.8):**' "$SKILL/SKILL.md" || fail "SKILL pin 24 missing"
+  grep -Fq 'references/faceted-labels.md' "$SKILL/SKILL.md" || fail "SKILL must point to references/faceted-labels.md"
+  for needle in '`status/*`, `task-status/*`' 'area/unblocked' 'type/blocked-content' 'stage/blocked-review' \
+    'max_labels_per_task' 'allow_unknown_facets' 'allow_flat' 'flat_allowed' 'cardinality' 'open_values' \
+    'area-auth/service' 'Staged adoption' 'labels.py validate' 'labels.py recall' '--taxonomy' 'apply_label_patch'; do
+    grep -Fq -- "$needle" "$REF" || fail "faceted-labels.md missing: $needle"
+  done
+  grep -Fq '| `labels` | optional |' "$README_CONTRIB" || fail "contribution README must document optional task labels"
+  grep -Fq '| `labels` | never |' "$README_CONTRIB" || fail "contribution README must reject labels on task lists"
+  grep -Fq 'tasks/labels.yml' "$README_CONTRIB" || fail "contribution README must document tasks/labels.yml"
+  grep -Fq '`labels` requested on a new **task list**' "$SKILL/references/paths/add.md" || fail "add must reject labels on task lists"
+  grep -Fq '`sub_tasks`, `labels`, or dependency/`blocks` `relates_to`) → reject based on target type' "$SKILL/references/paths/update.md" \
+    || fail "update must reject labels on task lists"
+  grep -Fq '**label-only** edit' "$SKILL/references/paths/update.md" || fail "update must keep label-only edits off folder index.md"
+  grep -Fq '`relates_to`, and `labels` exactly as they are' "$SKILL/references/paths/complete.md" || fail "complete must preserve labels"
+  grep -Fq 'labels.py recall' "$SKILL/references/paths/list.md" || fail "list must filter via labels.py recall"
+  grep -Fq 'faceted-labels.md' "$SKILL/references/paths/help.md" || fail "help must list faceted labels"
+  grep -Fq 'labels' "$SKILL/references/paths/getting-started.md" || fail "getting-started must mention labels"
+  python3 - "$OVERLAY" <<'PY' || fail "overlay must stay contract-key-only and label-free"
+import json, sys
+o = json.load(open(sys.argv[1]))
+assert set(o) == {"contribution_id", "claimed_folders", "templates"}, sorted(o)
+assert list((o["templates"].get("by_type") or {})) == ["task-list"], o["templates"]
+assert "labels" not in json.dumps(o), "overlay must not declare labels"
+PY
+  pass "faceted-labels: pin 24 docs + task-only scope + overlay unchanged"
+}
+run_check faceted-labels check_faceted_labels
+
+check_labels_unit_tests() {
+  [[ -f "$SKILL/tests/test_labels.py" ]] || fail "tests/test_labels.py missing"
+  local out ran
+  out="$(mktemp)"
+  if ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$SKILL/tests" -p 'test_labels.py' >"$out" 2>&1; then
+    tail -40 "$out" >&2
+    rm -f "$out"
+    fail "labels-unit-tests: tests/test_labels.py failed"
+  fi
+  ran="$(grep -Eo '^Ran [0-9]+ tests?' "$out" || true)"
+  rm -f "$out"
+  pass "labels-unit-tests: tests/test_labels.py green (${ran:-ran})"
+}
+run_check labels-unit-tests check_labels_unit_tests
+
+labels_rc() {
+  # Usage: labels_rc <expected-exit> <labels.py args...>; stderr kept in $LABELS_ERR.
+  local want="$1" got=0
+  shift
+  LABELS_ERR="$(python3 "$SKILL/scripts/labels.py" "$@" 2>&1 >/dev/null)" || got=$?
+  [[ "$got" == "$want" ]] || { echo "$LABELS_ERR" >&2; fail "labels-helper: labels.py $* exited $got, expected $want"; }
+}
+
+check_labels_helper() {
+  local LP="$SKILL/scripts/labels.py" F before code
+  F="$(mktemp -d)"
+  python3 - "$F" <<'PY' || fail "labels-helper: fixture"
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1]); a = "example.test/demo"; u = lambda x: f"atlas://{a}/tasks/{x}"
+R, L, T1, T2, T3 = ("01J8E3K6M3P1V7W4M5N8Q9S0XY", "01J8E3KBR8V6Z2B9T0V3V4Y5D3", "01J8E3K7M4Q2V8X5N6P9R0T1YZ",
+                    "01J8E3K8N5R3W9Y6P7Q0S1V2A0", "01J8E3K9P6S4X0Z7Q8R1T2W3B1")
+def page(rel, body):
+    p = root / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_text("---\n" + body + "---\nPointer.\n")
+(root / "CONTRACT.json").write_text(json.dumps({"atlas_id": a}))
+page("tasks/index.md", f"type: task-list\ntitle: Tasks index\ntask_id: {u(R)}\ntasks:\n  - {u(L)}\n  - {u(T1)}\n  - {u(T3)}\n")
+page(f"tasks/{L}-backlog/{L}-backlog.task-list.md", f"type: task-list\ntitle: Backlog\ntask_id: {u(L)}\ntask_list: {u(R)}\ntasks:\n  - {u(T2)}\n")
+page(f"tasks/{T1}-blocker.md", f"type: task\ntitle: Blocker\ntask_id: {u(T1)}\ntask_status: open\nlabels:\n  - area/backend\n  - type/bug\n"
+     f"relates_to:\n  - path: {u(T2)}\n    kind: blocks\n")
+page(f"tasks/{T3}-done-item.md", f"type: task\ntitle: Done item\ntask_id: {u(T3)}\ntask_status: done\nlabels: []\n")
+page(f"tasks/{L}-backlog/{T2}-waiter.md", f"type: task\ntitle: Waiter\ntask_id: {u(T2)}\ntask_status: in_progress\ntask_list: {u(L)}\n"
+     f"labels:\n  - area/auth\n  - priority/p1\nrelates_to:\n  - path: {u(T1)}\n    kind: dependency\n"
+     f"  - path: atlas://example.test/remote/tasks/01J8E3KDT0X8Z4D1W2X5Y6Z7F5\n    kind: dependency\n")
+PY
+  before="$(cd "$F" && find . -type f -print0 | sort -z | xargs -0 sha256sum)"
+  labels_rc 0 validate --root "$F"
+  python3 "$LP" recall --root "$F" --label area/auth --json > "$F.json" 2> "$F.err" || fail "labels-helper: recall exit"
+  [[ ! -s "$F.err" ]] || fail "labels-helper: recall --json wrote to stderr on success"
+  python3 - "$F.json" <<'PY' || fail "labels-helper: recall JSON (filtered-out blocker, remote fail-closed)"
+import json, sys
+o = json.load(open(sys.argv[1]))
+assert o["count"] == 1 and o["reachable_tasks"] == 3 and o["taxonomy"] is None, o
+row = o["tasks"][0]
+assert row["title"] == "Waiter" and row["task_status"] == "in_progress" and row["labels"] == ["area/auth", "priority/p1"], row
+assert row["blocked"] is True, row
+assert [d["state"] for d in row["blocking_dependencies"]] == ["open", "unresolved"], row
+PY
+  python3 "$LP" recall --root "$F" --label area/auth --json | cmp -s - "$F.json" || fail "labels-helper: recall JSON not deterministic"
+  python3 "$LP" recall --root "$F" --label area/authentication --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["count"] == 0' \
+    || fail "labels-helper: exact --label must not prefix-match; empty result must exit 0"
+  labels_rc 2 recall --root "$F" --status blocked
+  labels_rc 2 recall --root "$F" --label blocked
+  labels_rc 2 validate --root "$F" --taxonomy "$F/missing-labels.yml"
+  printf 'version: 1\nmax_labels_per_task: true\n' > "$F/tasks/labels.yml"
+  labels_rc 2 validate --root "$F"
+  printf 'version: 1\nfacets:\n  type:\n    cardinality: single\n    required: true\n    values: [bug]\n  area:\n    cardinality: multi\n    open_values: true\n  priority:\n    cardinality: single\n    values: [p1]\n' > "$F/tasks/labels.yml"
+  labels_rc 1 validate --root "$F"
+  grep -Fq 'label-required' <<<"$LABELS_ERR" || fail "labels-helper: required facet on an active task must fail"
+  rm -f "$F/tasks/labels.yml"
+  [[ "$(cd "$F" && find . -type f -print0 | sort -z | xargs -0 sha256sum)" == "$before" ]] || fail "labels-helper: validate/recall must be read-only"
+  mv "$F/tasks/01J8E3KBR8V6Z2B9T0V3V4Y5D3-backlog/01J8E3K8N5R3W9Y6P7Q0S1V2A0-waiter.md" "$F/waiter.md"
+  python3 "$LP" recall --root "$F" --label type/bug --json > "$F.json" 2>/dev/null && fail "labels-helper: broken pointer outside the filter must fail recall" || code=$?
+  [[ "$code" == 1 && ! -s "$F.json" ]] || fail "labels-helper: broken pointer must exit 1 with no result set (exit $code)"
+  mv "$F/waiter.md" "$F/tasks/01J8E3KBR8V6Z2B9T0V3V4Y5D3-backlog/01J8E3K8N5R3W9Y6P7Q0S1V2A0-waiter.md"
+  sed -i 's#  - area/backend#  - area/blocked#' "$F/tasks/01J8E3K7M4Q2V8X5N6P9R0T1YZ-blocker.md"
+  labels_rc 1 validate --root "$F"
+  grep -Fq 'label-blocked' <<<"$LABELS_ERR" || fail "labels-helper: area/blocked must be rejected"
+  sed -i 's#  - area/blocked#  - area/unblocked#' "$F/tasks/01J8E3K7M4Q2V8X5N6P9R0T1YZ-blocker.md"
+  labels_rc 0 validate --root "$F"
+  sed -i 's#^title: Backlog$#title: Backlog\nlabels: []#' "$F/tasks/01J8E3KBR8V6Z2B9T0V3V4Y5D3-backlog/01J8E3KBR8V6Z2B9T0V3V4Y5D3-backlog.task-list.md"
+  labels_rc 1 validate --root "$F"
+  grep -Fq 'labels-on-task-list' <<<"$LABELS_ERR" || fail "labels-helper: labels on a task list must be rejected"
+  rm -rf "$F" "$F.json" "$F.err"
+
+  # Deterministic pairing for the Vally fixtures in evals/eval.yaml.
+  local EF="$SKILL/evals/fixtures"
+  labels_rc 0 validate --root "$EF/labelled-store"
+  labels_rc 0 validate --root "$EF/unconfigured-store"
+  labels_rc 1 validate --root "$EF/unconfigured-store" --taxonomy "$EF/unconfigured-store/proposed-labels.yml"
+  grep -Fq 'label-required' <<<"$LABELS_ERR" && grep -Fq 'label-flat' <<<"$LABELS_ERR" || fail "labels-helper: adoption fixture diagnostics"
+  labels_rc 1 recall --root "$EF/broken-store" --label area/auth
+  grep -Fq 'pointer-broken' <<<"$LABELS_ERR" || fail "labels-helper: broken-store must report pointer-broken"
+  labels_rc 1 validate --root "$EF/duplicate-store"
+  for code in pointer-ambiguous pointer-duplicate pointer-cycle; do
+    grep -Fq "$code" <<<"$LABELS_ERR" || fail "labels-helper: duplicate-store must report $code"
+  done
+  labels_rc 1 validate --root "$EF/coercion-store"
+  grep -Fq 'labels-type' <<<"$LABELS_ERR" && grep -Fq 'frontmatter-yaml' <<<"$LABELS_ERR" || fail "labels-helper: coercion-store diagnostics"
+  labels_rc 2 validate --root "$EF/coercion-store" --taxonomy "$EF/coercion-store/candidate-labels.yml"
+  python3 "$LP" recall --root "$EF/labelled-store" --label area/auth --json | python3 -c '
+import json, sys
+o = json.load(sys.stdin)
+rows = {r["title"]: r for r in o["tasks"]}
+assert sorted(rows) == ["Harden token refresh", "Rotate session keys"], sorted(rows)
+assert rows["Rotate session keys"]["blocking_dependencies"][0]["state"] == "open"
+assert rows["Harden token refresh"]["blocking_dependencies"][0]["state"] == "unresolved"
+assert all(r["blocked"] and r["task_status"] == "open" for r in rows.values())
+' || fail "labels-helper: labelled-store recall must keep filtered-out and remote blockers"
+  python3 "$LP" recall --root "$EF/labelled-store" --label area/sso --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["count"] == 0' \
+    || fail "labels-helper: empty recall must exit 0"
+  pass "labels-helper: exit codes 0/1/2, read-only, filtered-out blocker, fail-closed graph, eval fixture verdicts"
+}
+run_check labels-helper check_labels_helper
+
+check_eval_spec() {
+  local E="$SKILL/evals/eval.yaml"
+  [[ -f "$E" ]] || fail "evals/eval.yaml missing"
+  python3 - "$E" <<'PY' || fail "eval-spec: evals/eval.yaml"
+import sys
+from pathlib import Path
+import yaml
+path = Path(sys.argv[1])
+spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+assert isinstance(spec, dict), "eval.yaml must be a YAML mapping"
+assert spec.get("version") == "1.4", f"Vally spec version must be the string 1.4, got {spec.get('version')!r}"
+assert spec.get("type") == "capability", spec.get("type")
+assert (spec.get("agent_environment") or {}).get("skills") == [".."], "agent_environment.skills must be [..]"
+assert ".apm" not in path.resolve().parts, "evals must live outside .apm/"
+stimuli = spec.get("stimuli") or []
+names = [s.get("name") for s in stimuli]
+assert len(stimuli) == 12 and len(set(names)) == 12, f"expected 12 uniquely named stimuli, got {names}"
+for s in stimuli:
+    assert isinstance(s.get("prompt"), str) and s["prompt"].strip(), s.get("name")
+    assert s.get("rubric") and all(isinstance(r, str) for r in s["rubric"]), s.get("name")
+    graders = s.get("graders") or []
+    assert any(g.get("type") == "skill-invocation" and "atlas-tasks" in (g.get("config") or {}).get("required", [])
+               for g in graders), f"{s['name']}: needs a skill-invocation grader for atlas-tasks"
+    for f in (s.get("agent_environment") or {}).get("files", []):
+        assert (path.parent / f["src"]).is_dir(), f"{s['name']}: missing fixture {f['src']}"
+print(f"eval.yaml ok: {len(stimuli)} stimuli")
+PY
+  pass "eval-spec: evals/eval.yaml valid YAML (Vally 1.4, 12 stimuli, skills [..], fixtures present)"
+}
+run_check eval-spec check_eval_spec
 
 check_no_mandatory_notes_or_vault_tool() {
   python3 - "$SKILL" <<'PY' || fail "no-mandatory-notes-or-vault-tool"
@@ -1917,6 +2099,10 @@ body_path: knowledge/demo/todo-demo.md
 related_node: knowledge/demo/note.md
 assignees:
   - alice
+labels:
+  - area/demo
+  - priority/p2
+  - type/chore
 parent: null
 sub_tasks: []
 relates_to:
@@ -1937,6 +2123,7 @@ task_status: open
 body_path: knowledge/demo/todo-demo.md
 related_node: knowledge/demo/note.md
 assignees: []
+labels: []
 parent: null
 sub_tasks:
   - ${TID_CHILD}
@@ -2014,6 +2201,24 @@ Root task list: other lists and loose tasks only. Child-list members are not loo
 | ${U_PARENT} | Parent A | open | tasks/${U_PARENT}-${N_PARENT}.md | knowledge/demo/todo-demo.md | knowledge/demo/note.md |  |  |  | no |  |
 MD
 
+  # v0.8 pin 24: Demo task has populated labels, Parent A has labels: [], Child B omits labels.
+  cat > "$FIX/tasks/labels.yml" <<'YML'
+version: 1
+max_labels_per_task: 5
+allow_unknown_facets: false
+allow_flat: false
+facets:
+  area:
+    cardinality: multi
+    open_values: true
+  priority:
+    cardinality: single
+    values: [p0, p1, p2, p3]
+  type:
+    cardinality: single
+    values: [bug, chore, feature]
+YML
+
   [[ -f "$FIX/tasks/index.md" ]] || fail "missing index"
   grep -q 'type: task-list' "$FIX/tasks/index.md" || fail "index must be type task-list"
   grep -q 'knowledge/demo/todo-demo.md' "$FIX/tasks/index.md" || fail "index missing body pointer"
@@ -2067,6 +2272,29 @@ PY
 
   python3 "$ATLAS_CLI" compile --root "$FIX" || fail "compile red on $label store (schema_version=$sv)"
   pass "4 atlas compile green on fixture ($label store, schema_version=$sv)"
+
+  # v0.8 pin 24: the same compile-green store (omitted, empty and populated labels + tasks/labels.yml) is helper-green.
+  local LP="$SKILL/scripts/labels.py"
+  python3 "$LP" validate --root "$FIX" | grep -Fq "3 task(s) and 2 task list(s) reachable from tasks/index.md; labels valid (taxonomy: tasks/labels.yml" \
+    || fail "labels.py validate red on $label store (schema_version=$sv)"
+  python3 "$LP" recall --root "$FIX" --json > "$FIX.recall.json" || fail "labels.py recall red on $label store (schema_version=$sv)"
+  python3 - "$FIX.recall.json" "$U_DEMO" "$U_PARENT" "$U_CHILD" <<'PY' || fail "labels.py recall output on $label store"
+import json, sys
+o = json.load(open(sys.argv[1]))
+demo, parent, child = sys.argv[2:5]
+rows = {r["ulid"]: r for r in o["tasks"]}
+assert set(rows) == {demo, parent, child}, sorted(rows)
+assert o["taxonomy"] == "tasks/labels.yml", o["taxonomy"]
+assert rows[demo]["labels"] == ["area/demo", "priority/p2", "type/chore"], rows[demo]
+assert rows[parent]["labels"] == [] and rows[child]["labels"] == [], (rows[parent], rows[child])
+assert rows[child]["blocked"] is True and rows[child]["task_status"] == "in_progress", rows[child]
+assert rows[demo]["blocked"] is False and rows[parent]["blocked"] is False
+PY
+  python3 "$LP" recall --root "$FIX" --label type/chore --facet area --status open --json \
+    | python3 -c 'import json,sys; o=json.load(sys.stdin); assert [t["title"] for t in o["tasks"]] == ["Demo task"], o' \
+    || fail "labels.py recall filters on $label store"
+  rm -f "$FIX.recall.json"
+  pass "4d labels.py validate + recall green: omitted, empty and populated labels + tasks/labels.yml ($label store, schema_version=$sv)"
   rm -rf "$FIX"
 }
 

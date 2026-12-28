@@ -6,6 +6,7 @@ Upgrade consumer Atlases for atlas-tasks. Covers:
 2. **v0.3 → v0.4:** `depends_on: […]` lists → `relates_to` `kind: dependency` / `kind: blocks` edges; drop `depends_on`.
 3. **≤ v0.4 → v0.5:** kebab `task_id` → `atlas://<atlas_id>/tasks/<ULID>`; flatten pointers to `tasks/<ULID>.md` shape first if needed. **No dual-read.**
 4. **v0.5 → v0.6:** ULID-only filenames → `<ULID>-<file-safe-name>`; root `tasks/index.md` → `type: task-list`; optional list folders + membership dual-write. Install the v0.6 overlay before this step converts the root (see Checklist D).
+5. **v0.7 → v0.8 (optional):** adopt faceted `labels` and a `tasks/labels.yml` taxonomy in stages (Checklist F). Nothing to migrate when labels are unused.
 
 ## Activation
 
@@ -55,6 +56,10 @@ Prerequisite: the v0.6 `atlas-tasks` overlay is already installed, so `type: tas
 1. Dry run: `python3 <skill>/scripts/list-folder-index.py --root <root> --dry-run`. It walks pointers from `tasks/index.md` only and prints `would create` / `would update` / `ok` / `skip` per non-root list folder.
 2. Apply: run the same command without `--dry-run`. It is idempotent (rewrites only when content changes), never deletes, and leaves a hand-written `index.md` alone (`skip`; convert it by hand if you want the generated form).
 3. Compile green: `index_md_present` no longer fires on list folders. Commit and push per the store's compile-commit-push hygiene.
+
+## Checklist F — adopt faceted labels (v0.7 → v0.8, optional)
+
+v0.8 is additive: stores without `labels` or `tasks/labels.yml` need no change and no overlay reinstall. To adopt labels, follow the staged adoption in `references/faceted-labels.md` section 9: dry-run the proposed taxonomy with `python3 <skill>/scripts/labels.py validate --root <root> --taxonomy <file>` (read-only), backfill **active** tasks with path **update**, install `tasks/labels.yml`, and only then set `required: true`. Never rewrite `done` / `cancelled` tasks to satisfy a new required facet, and never move a lifecycle or blocked state into labels.
 
 ## Fail closed
 

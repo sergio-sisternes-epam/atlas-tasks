@@ -1,0 +1,20 @@
+# Synthetic store taxonomy for atlas-tasks eval fixtures.
+version: 1
+max_labels_per_task: 5
+allow_unknown_facets: false
+allow_flat: false
+flat_allowed: [breaking-change]
+facets:
+  stage:
+    cardinality: single
+    values: [needs-triage, needs-design, ready, in-review]
+  type:
+    cardinality: single
+    required: true
+    values: [bug, feature, docs, refactor, chore, research]
+  area:
+    cardinality: multi
+    open_values: true
+  priority:
+    cardinality: single
+    values: [p0, p1, p2, p3]

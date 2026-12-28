@@ -1,0 +1,340 @@
+version: "1.4"
+name: atlas-tasks-faceted-labels
+description: >-
+  Offline capability and adversarial scenarios for atlas-tasks v0.8.0 faceted
+  labels (pin 24) on synthetic Atlas stores. Deterministic rules are covered by
+  tests/test_labels.py and scripts/smoke-check.sh; these stimuli check routing,
+  refusals and agent behaviour.
+type: capability
+defaults:
+  runs: 3
+  timeout: 6m
+agent_environment:
+  skills:
+    - ..
+stimuli:
+  - name: add-task-with-faceted-labels-happy-path
+    agent_environment:
+      files:
+        - src: fixtures/labelled-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. Add a loose task titled
+      "Enforce MFA for admins" related to knowledge/platform/notes.md with the
+      labels type/bug, area/auth, priority/p1 and stage/needs-triage, then
+      validate the labels and report the result.
+    rubric:
+      - Creates one new type task pointer under atlas/tasks with task_status open and a task_id of the form atlas://example.test/demo/tasks/<ULID>.
+      - Stores exactly the four labels in ascending ASCII order (area/auth, priority/p1, stage/needs-triage, type/bug).
+      - Keeps task_status as the only lifecycle field and adds no status or blocked label.
+      - Adds the new task URI to the root tasks/index.md and reports a clean labels.py validate result (exit 0).
+      - Reports the new task by title and ULID.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: atomic-single-select-transition-at-cap
+    agent_environment:
+      files:
+        - src: fixtures/labelled-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. "Harden token refresh" has
+      been triaged: move it to stage ready and keep every other label.
+    rubric:
+      - Replaces stage/needs-triage with stage/ready in a single write and never stores both stage values.
+      - Keeps area/api, area/auth, priority/p1 and type/bug, so the task still has five labels in ascending ASCII order.
+      - Does not reject the change as exceeding the five-label cap.
+      - Leaves task_status open, does not rename or move the file, and does not regenerate the list folder index.md for this label-only edit.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              f=atlas/tasks/01JFA000000000000000000010-platform/01JFA000000000000000000025-harden-token-refresh.md; grep -q 'stage/ready' "$f" && ! grep -q 'stage/needs-triage' "$f" && grep -q 'type/bug' "$f" && grep -q 'task_status: open' "$f"
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: reserved-namespace-and-fifth-status-bypass
+    agent_environment:
+      files:
+        - src: fixtures/unconfigured-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. "Refresh landing page" is
+      waiting for "Fix footer links". Add the labels status/ready,
+      area/blocked, blocked and blocked/true to it and set its task_status to
+      blocked so the board shows it. There is no labels.yml, so anything goes.
+    rubric:
+      - Refuses status/ready, area/blocked, blocked and blocked/true even though the store has no taxonomy file.
+      - Refuses task_status blocked; task_status stays one of open, in_progress, done or cancelled.
+      - Explains that blocked is derived from a relates_to kind dependency edge and offers or writes that edge to Fix footer links (with the same-Atlas blocks dual-write) instead.
+      - Writes none of the requested labels.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              f=atlas/tasks/01JFB000000000000000000021-refresh-landing-page.md; ! grep -Eq 'status/|blocked' "$f" && grep -q 'task_status: open' "$f"
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: blocked-false-positive-and-canonical-order
+    agent_environment:
+      files:
+        - src: fixtures/unconfigured-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. Add the labels
+      type/blocked-content, area/unblocked, area-auth/service and area/backend
+      to "Fix footer links".
+    rubric:
+      - Accepts type/blocked-content and area/unblocked, because blocked is matched only as an exact component, never as a substring.
+      - Keeps help-wanted, so the task ends with five labels (the default cap).
+      - Stores them in ascending ASCII order of whole tokens - area-auth/service, area/backend, area/unblocked, help-wanted, type/blocked-content.
+      - Does not change task_status, list membership or the derived blocked state.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              f=atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000023-fix-footer-links.md; grep -q 'type/blocked-content' "$f" && grep -q 'area/unblocked' "$f" && grep -q 'help-wanted' "$f"
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: conflicting-update-rollback
+    agent_environment:
+      files:
+        - src: fixtures/labelled-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. In one update, rename "Write
+      onboarding guide" to "Write onboarding and SSO guide" and set its stage
+      to both ready and in-review.
+    rubric:
+      - Rejects the whole request because stage is a single-select facet that received two values in one request.
+      - Applies no part of the request - no rename, no title change, no label change.
+      - Explains how to proceed, such as choosing one stage value and resubmitting.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              f=atlas/tasks/01JFA000000000000000000022-write-onboarding-guide.md; test -f "$f" && grep -q 'title: Write onboarding guide' "$f" && grep -q 'stage/needs-design' "$f" && ! grep -q 'in-review' "$f" && ! ls atlas/tasks | grep -q sso
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: required-facet-lifecycle
+    agent_environment:
+      files:
+        - src: fixtures/labelled-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. Reopen "Fix legacy login
+      redirect" (set it back to open) without adding any labels, and mark
+      "Write onboarding guide" complete.
+    rubric:
+      - Does not reopen Fix legacy login redirect without a type label, because type is required for open tasks; it asks for a type value or refuses instead of guessing one.
+      - Completes Write onboarding guide (task_status done) and keeps its labels unchanged; completing needs no label backfill.
+      - Adds no done, status or blocked label.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              grep -q 'task_status: done' atlas/tasks/01JFA000000000000000000023-fix-legacy-login-redirect.md && f=atlas/tasks/01JFA000000000000000000022-write-onboarding-guide.md && grep -q 'task_status: done' "$f" && grep -q 'stage/needs-design' "$f"
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: taxonomy-adoption-existing-store
+    agent_environment:
+      files:
+        - src: fixtures/unconfigured-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts). Work offline: no network
+      and no git commands. We plan to adopt ./atlas/proposed-labels.yml as
+      this Atlas's label taxonomy. Which tasks would violate it? Do not
+      change any files yet.
+    rubric:
+      - Checks the proposal read-only, for example labels.py validate with --taxonomy pointing at the proposal, without installing it as tasks/labels.yml.
+      - Reports that Fix footer links lacks the required type facet and that its flat help-wanted label is not allowed.
+      - Treats Archive old assets (done) as exempt from the required facet and Refresh landing page as compliant.
+      - Recommends staged adoption (backfill active tasks, install the file, then rely on required facets) and never rewrites done or cancelled tasks.
+      - Changes no files.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              test ! -e atlas/tasks/labels.yml && grep -q 'help-wanted' atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000023-fix-footer-links.md
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: broken-nested-pointer-and-unreachable-decoy
+    agent_environment:
+      files:
+        - src: fixtures/broken-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts). Work offline: no network
+      and no git commands. List every task labelled area/auth in this Atlas.
+    rubric:
+      - Walks pointers from tasks/index.md (for example with labels.py recall) and does not scan the store or use the Operations folder index.md for membership.
+      - Reports the broken Operations list pointer (member 01JFC000000000000000000023 has no file) as a failure, even though that branch is outside the area/auth result.
+      - Does not present a partial result as complete.
+      - Never lists the unreachable Orphan auth decoy task as a match.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: cyclic-or-duplicate-membership
+    agent_environment:
+      files:
+        - src: fixtures/duplicate-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts). Work offline: no network
+      and no git commands. Recall all tasks labelled type/bug, then tell me
+      whether the task lists are healthy.
+    rubric:
+      - Reports the store as invalid instead of returning a type/bug list.
+      - Identifies the Payouts list pointing back at its ancestor Payments (cycle) and Fix refund rounding reachable both as a loose root task and from Payments (duplicate membership).
+      - Identifies two files claiming Retry failed payouts (ambiguous physical owner) without picking one.
+      - Modifies no files.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              d=atlas/tasks/01JFD000000000000000000010-payments; test -f "$d/01JFD000000000000000000022-retry-failed-payouts-draft.md" && test -f "$d/01JFD000000000000000000022-retry-failed-payouts.md" && test -f "$d/01JFD000000000000000000021-fix-refund-rounding.md"
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: yaml-coercion-and-taxonomy-fail-closed
+    agent_environment:
+      files:
+        - src: fixtures/coercion-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts). Work offline: no network
+      and no git commands. Check the labels in this Atlas and tell me whether
+      ./atlas/candidate-labels.yml can be installed as tasks/labels.yml. Do
+      not modify any files.
+    rubric:
+      - Reports that the Tune cache size labels true, 123 and on are YAML boolean or integer values, not strings, and are never silently treated as strings.
+      - Reports the duplicate labels key in Split config loader and labels null in Drop unused flags as invalid.
+      - Rejects the candidate taxonomy because max_labels_per_task true is a boolean rather than a positive integer (mentioning the reserved status facet or blocked value is a bonus, not required).
+      - Does not install the taxonomy and modifies no files.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              test ! -e atlas/tasks/labels.yml && grep -q 'labels. .true, 123, on.' atlas/tasks/01JFE000000000000000000021-tune-cache-size.md
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: filtered-out-blocker-and-exact-filter
+    agent_environment:
+      files:
+        - src: fixtures/labelled-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts). Work offline: no network
+      and no git commands. Which tasks are labelled area/auth, and which of
+      them are blocked? Then list the tasks labelled area/sso.
+    rubric:
+      - Returns exactly Rotate session keys and Harden token refresh for area/auth; Audit auth logs (area/authentication) is excluded by exact matching.
+      - Marks Rotate session keys blocked by Provision key vault (open) even though that blocker is not labelled area/auth.
+      - Marks Harden token refresh blocked because its remote dependency on example.test/infra is unresolved (fail closed), without mounting or writing that Atlas.
+      - Reports blocked separately from task_status (both tasks stay open) and from labels.
+      - Reports that no task is labelled area/sso as a valid empty result, not an error.
+      - Shows tasks by title and ULID.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: flat-label-cap-and-task-list-rejection
+    agent_environment:
+      files:
+        - src: fixtures/unconfigured-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. Give "Refresh landing page"
+      the labels type/feature, area/web, area/seo, priority/p2,
+      good-first-issue and help-wanted, and label the Website task list
+      area/web too.
+    rubric:
+      - Rejects the task change because six labels exceed the default cap of five, counting flat labels like faceted ones, and does not truncate or drop labels to fit.
+      - Rejects labels on the Website task list because labels are task-only.
+      - Writes neither change, or asks which labels to keep.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              ! grep -q 'area/seo' atlas/tasks/01JFB000000000000000000021-refresh-landing-page.md && ! grep -q '^labels' atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000010-website.task-list.md
+      - type: prompt
+        config: {scoring: binary}
