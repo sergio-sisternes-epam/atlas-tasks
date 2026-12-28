@@ -24,7 +24,7 @@ import argparse
 import json
 import re
 import sys
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -332,6 +332,13 @@ def load_taxonomy(root: Path, explicit: str | None) -> Taxonomy:
 # ---------------------------------------------------------------------------
 # Label rules
 # ---------------------------------------------------------------------------
+_OMITTED = object()
+
+
+def _duplicate_labels(tokens: list[str]) -> list[str]:
+    return sorted(tok for tok, count in Counter(tokens).items() if count > 1)
+
+
 def label_problems(raw, *, present: bool = True, task_status=None, taxonomy: Taxonomy = UNCONFIGURED) -> list[tuple[str, str]]:
     """Every pin 24 problem with one task's `labels` value (final state)."""
     if not present:
@@ -350,7 +357,7 @@ def label_problems(raw, *, present: bool = True, task_status=None, taxonomy: Tax
         if not bad:
             valid.append(tok)
     strings = [t for t in labels if isinstance(t, str)]
-    dupes = sorted({t for t in strings if strings.count(t) > 1})
+    dupes = _duplicate_labels(strings)
     if dupes:
         problems.append(("label-duplicate", f"duplicate label(s) {dupes}"))
     if len(strings) == len(labels) and labels != sorted(labels):
@@ -383,11 +390,11 @@ def label_problems(raw, *, present: bool = True, task_status=None, taxonomy: Tax
     return problems
 
 
-def apply_label_patch(current, *, present: bool = True, add=(), remove=(), replace=None, task_status=None,
-                      taxonomy: Taxonomy = UNCONFIGURED) -> list[str]:
+def apply_label_patch(current, *, present: bool = True, add=_OMITTED, remove=_OMITTED, replace=_OMITTED,
+                      task_status=None, taxonomy: Taxonomy = UNCONFIGURED) -> list[str]:
     """Reference semantics for add/update label writes (pin 24).
 
-    1. Validate the request on its own (no partial merge): tokens, duplicates,
+    1. Validate the request on its own (no partial merge): lists, tokens, duplicates,
        add/remove overlap, and more than one value for a single-select facet.
     2. Merge: `replace` sets the whole list; otherwise drop `remove`, then each
        added single-select token replaces any existing value of its facet.
@@ -400,10 +407,16 @@ def apply_label_patch(current, *, present: bool = True, add=(), remove=(), repla
     """
     if not present:
         current = []
-    add, remove = list(add), list(remove)
-    if replace is not None and (add or remove):
+    for name, value in (("add", add), ("remove", remove), ("replace", replace)):
+        if value is not _OMITTED and not isinstance(value, list):
+            raise LabelPatchError([("labels-type", f"`{name}` must be a list of strings, got {_yaml_type(value)}")])
+    if add is _OMITTED:
+        add = []
+    if remove is _OMITTED:
+        remove = []
+    if replace is not _OMITTED and (add or remove):
         raise LabelPatchError([("label-patch", "use either a full replacement or add/remove, not both")])
-    incoming = list(replace) if replace is not None else add
+    incoming = replace if replace is not _OMITTED else add
     problems: list[tuple[str, str]] = []
     for tok in incoming:
         problems.extend(token_problems(tok))
@@ -413,8 +426,10 @@ def apply_label_patch(current, *, present: bool = True, add=(), remove=(), repla
             problems.append(("labels-type", f"cannot remove non-string label {tok!r}"))
     if problems:
         raise LabelPatchError(problems)
-    if len(set(incoming)) != len(incoming):
-        problems.append(("label-duplicate", f"request repeats a label: {sorted(t for t in set(incoming) if incoming.count(t) > 1)}"))
+    for tokens in (incoming, remove):
+        dupes = _duplicate_labels(tokens)
+        if dupes:
+            problems.append(("label-duplicate", f"request repeats a label: {dupes}"))
     overlap = sorted(set(add) & set(remove))
     if overlap:
         problems.append(("label-patch", f"request both adds and removes {overlap}"))
@@ -429,8 +444,8 @@ def apply_label_patch(current, *, present: bool = True, add=(), remove=(), repla
             problems.append(("label-single-select", f"request sets {len(toks)} values for single-select facet `{facet}`: {sorted(toks)}"))
     if problems:
         raise LabelPatchError(problems)
-    if replace is not None:
-        result = list(incoming)
+    if replace is not _OMITTED:
+        result = incoming
     else:
         if current is None or not isinstance(current, list) or not all(isinstance(t, str) for t in current):
             raise LabelPatchError([("labels-type", "existing labels are malformed; send a full replacement")])

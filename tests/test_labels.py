@@ -448,6 +448,16 @@ class PatchSemanticsTest(unittest.TestCase):
     def test_full_replacement(self):
         self.assertEqual(self.patch(["stage/ready", "type/bug"], replace=["type/docs"]), ["type/docs"])
 
+    def test_patch_operations_require_lists(self):
+        for operation in ("replace", "add", "remove"):
+            for value in ("abc", {"type/bug": None}, ("type/bug",), None, 5):
+                with self.subTest(operation=operation, value=value):
+                    self.assert_rejected(["type/bug"], "labels-type", taxonomy=L.UNCONFIGURED, **{operation: value})
+
+    def test_duplicate_removals_reject_the_whole_patch(self):
+        self.assert_rejected(["area/api", "type/bug"], "label-duplicate",
+                             remove=["area/api", "area/api"], add=["stage/ready"])
+
     def test_remove_respects_required_facets_for_resulting_status(self):
         self.assertEqual(self.patch(["stage/ready", "type/bug"], remove=["stage/ready"]), ["type/bug"])
         self.assert_rejected(["type/bug"], "label-required", remove=["type/bug"])
