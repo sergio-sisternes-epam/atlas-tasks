@@ -30,7 +30,7 @@ python3 <atlas-skill>/scripts/atlas.py schema install \
 python3 <atlas-skill>/scripts/atlas.py compile --root <your-atlas-root>
 ```
 
-Canonical install pin after publish: `sergio-sisternes-epam/atlas-tasks#v0.7.1`.
+Canonical install pin after publish: `sergio-sisternes-epam/atlas-tasks#v0.7.2`.
 
 ## Use
 
@@ -54,6 +54,8 @@ The Atlas CLI must be available through the `atlas` skill or `scripts/atlas.py`.
 For legacy `todo/` stores, `depends_on`, older task identifiers, or older filename layouts, follow the [`migrate` path](references/paths/migrate.md). Release history is in [`CHANGELOG.md`](CHANGELOG.md).
 
 **v0.7.1** adds an additional supported package target.
+
+**v0.7.2** pins the CI Atlas CLI smoke checkout to Atlas v0.15.0; the smokes pass on it. No page, frontmatter, schema-key or overlay change.
 
 ## Validation
 
