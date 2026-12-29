@@ -15,9 +15,9 @@ jobs:
     name: Compile and smoke
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -41,7 +41,7 @@ jobs:
           apm compile --validate --target agent-skills,cursor
 
       - name: Checkout Atlas CLI v0.15.0 for smokes
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           repository: sergio-sisternes-epam/atlas
           ref: v0.15.0
