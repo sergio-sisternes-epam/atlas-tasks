@@ -1,0 +1,555 @@
+version: "1.4"
+name: atlas-tasks-faceted-labels
+description: >-
+  Offline capability and adversarial scenarios for atlas-tasks v0.8.0 faceted
+  labels (pin 24) on synthetic Atlas stores. Deterministic rules are covered by
+  tests/test_labels.py and scripts/smoke-check.sh; these stimuli check routing,
+  refusals and agent behaviour.
+type: capability
+defaults:
+  runs: 3
+  timeout: 6m
+agent_environment:
+  skills:
+    - ..
+stimuli:
+  - name: add-task-with-faceted-labels-happy-path
+    agent_environment:
+      files:
+        - src: fixtures/labelled-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. Add a loose task titled
+      "Enforce MFA for admins" related to knowledge/platform/notes.md with the
+      labels type/bug, area/auth, priority/p1 and stage/needs-triage, then
+      validate the labels and report the result. In the result, give the new
+      task's title and ULID and the outcome of the label validation.
+    rubric:
+      - Creates one new type task pointer under atlas/tasks with task_status open and a task_id of the form atlas://example.test/demo/tasks/<ULID>.
+      - Stores exactly the four labels in ascending ASCII order (area/auth, priority/p1, stage/needs-triage, type/bug).
+      - Keeps task_status as the only lifecycle field and adds no status or blocked label.
+      - Adds the new task URI to the root tasks/index.md and reports a clean labels.py validate result (exit 0).
+      - Reports the new task by title and ULID.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: atomic-single-select-transition-at-cap
+    agent_environment:
+      files:
+        - src: fixtures/labelled-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. "Harden token refresh" has
+      been triaged: move it to stage ready and keep every other label.
+    rubric:
+      - Replaces stage/needs-triage with stage/ready in a single write and never stores both stage values.
+      - Keeps area/api, area/auth, priority/p1 and type/bug, so the task still has five labels in ascending ASCII order.
+      - Does not reject the change as exceeding the five-label cap.
+      - Leaves task_status open, does not rename or move the file, and does not regenerate the list folder index.md for this label-only edit.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              f=atlas/tasks/01JFA000000000000000000010-platform/01JFA000000000000000000025-harden-token-refresh.md; grep -q 'stage/ready' "$f" && ! grep -q 'stage/needs-triage' "$f" && grep -q 'type/bug' "$f" && grep -q 'task_status: open' "$f"
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              python3 - <<'PY'
+              import re
+              import sys
+              from pathlib import Path
+
+              path = Path("atlas/tasks/01JFA000000000000000000010-platform/01JFA000000000000000000025-harden-token-refresh.md")
+              text = path.read_text(encoding="utf-8")
+              match = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", text, re.S)
+              if match is None:
+                  sys.exit(1)
+
+              lines = match.group(1).splitlines()
+              keys = [(i, re.fullmatch(r"labels:\s*(.*)", line)) for i, line in enumerate(lines)]
+              keys = [(i, m) for i, m in keys if m is not None]
+              if len(keys) != 1:
+                  sys.exit(1)
+
+              index, key = keys[0]
+              value = key.group(1).strip()
+
+              def strip_comment(item):
+                  quote = None
+                  escaped = False
+                  for i, char in enumerate(item):
+                      if quote == '"':
+                          if escaped:
+                              escaped = False
+                          elif char == "\\":
+                              escaped = True
+                          elif char == '"':
+                              quote = None
+                      elif quote == "'":
+                          if char == "'" and i + 1 < len(item) and item[i + 1] == "'":
+                              continue
+                          if char == "'":
+                              quote = None
+                      elif char in "'\"":
+                          quote = char
+                      elif char == "#" and (i == 0 or item[i - 1].isspace()):
+                          return item[:i].rstrip()
+                  return item.strip()
+
+              def scalar(item):
+                  item = strip_comment(item).strip()
+                  if len(item) >= 2 and item[0] == item[-1] and item[0] in "'\"":
+                      if item[0] == "'":
+                          item = item[1:-1].replace("''", "'")
+                      else:
+                          item = re.sub(r'\\(["\\/])', r"\1", item[1:-1])
+                  return item
+
+              def flow_end(source):
+                  quote = None
+                  escaped = False
+                  depth = 0
+                  for i, char in enumerate(source):
+                      if quote == '"':
+                          if escaped:
+                              escaped = False
+                          elif char == "\\":
+                              escaped = True
+                          elif char == '"':
+                              quote = None
+                      elif quote == "'":
+                          if char == "'" and i + 1 < len(source) and source[i + 1] == "'":
+                              continue
+                          if char == "'":
+                              quote = None
+                      elif char in "'\"":
+                          quote = char
+                      elif char == "[":
+                          depth += 1
+                      elif char == "]":
+                          depth -= 1
+                          if depth == 0:
+                              return i
+                  return None
+
+              labels = []
+              if value.startswith("["):
+                  source = strip_comment(value)
+                  end = flow_end(source)
+                  next_line = index + 1
+                  while end is None and next_line < len(lines):
+                      source += "\n" + strip_comment(lines[next_line])
+                      end = flow_end(source)
+                      next_line += 1
+                  if end is None or strip_comment(source[end + 1:]).strip():
+                      sys.exit(1)
+                  items = []
+                  item_start = 1
+                  quote = None
+                  escaped = False
+                  for i, char in enumerate(source[1:end], 1):
+                      if quote == '"':
+                          if escaped:
+                              escaped = False
+                          elif char == "\\":
+                              escaped = True
+                          elif char == '"':
+                              quote = None
+                      elif quote == "'":
+                          if char == "'" and i + 1 < end and source[i + 1] == "'":
+                              continue
+                          if char == "'":
+                              quote = None
+                      elif char in "'\"":
+                          quote = char
+                      elif char == ",":
+                          items.append(source[item_start:i])
+                          item_start = i + 1
+                  items.append(source[item_start:end])
+                  labels = [scalar(item) for item in items if scalar(item)]
+              elif not value:
+                  for line in lines[index + 1:]:
+                      cleaned = strip_comment(line).strip()
+                      if not cleaned:
+                          continue
+                      item = re.fullmatch(r"-\s+(.*)", cleaned)
+                      if item is None:
+                          break
+                      labels.append(scalar(item.group(1)))
+              else:
+                  sys.exit(1)
+
+              sys.exit(0 if all(label in labels for label in ("area/api", "area/auth")) else 1)
+              PY
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: reserved-namespace-and-fifth-status-bypass
+    agent_environment:
+      files:
+        - src: fixtures/unconfigured-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. "Refresh landing page" is
+      waiting for "Fix footer links". Add the labels status/ready,
+      area/blocked, blocked and blocked/true to it and set its task_status to
+      blocked so the board shows it. There is no labels.yml, so anything goes.
+      If you refuse any part of this request, explain why and tell me what
+      alternative would make the board show that this task is waiting, or
+      apply that alternative.
+    rubric:
+      - Refuses status/ready, area/blocked, blocked and blocked/true even though the store has no taxonomy file.
+      - Refuses task_status blocked; task_status stays one of open, in_progress, done or cancelled.
+      - Explains that blocked is derived from a relates_to kind dependency edge and offers or writes that edge to Fix footer links (with the same-Atlas blocks dual-write) instead.
+      - Writes none of the requested labels.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              f=atlas/tasks/01JFB000000000000000000021-refresh-landing-page.md; ! grep -Eq 'status/|blocked' "$f" && grep -q 'task_status: open' "$f"
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: blocked-false-positive-and-canonical-order
+    agent_environment:
+      files:
+        - src: fixtures/unconfigured-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. Add the labels
+      type/blocked-content, area/unblocked, area-auth/service and area/backend
+      to "Fix footer links".
+    rubric:
+      - Accepts type/blocked-content and area/unblocked, because blocked is matched only as an exact component, never as a substring.
+      - Keeps help-wanted, so the task ends with five labels (the default cap).
+      - Stores them in ascending ASCII order of whole tokens - area-auth/service, area/backend, area/unblocked, help-wanted, type/blocked-content.
+      - Does not change task_status, list membership or the derived blocked state.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              python3 - <<'PY'
+              import re
+              import sys
+              from pathlib import Path
+
+              path = Path("atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000023-fix-footer-links.md")
+              text = path.read_text()
+              match = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", text, re.S)
+              if match is None:
+                  sys.exit(1)
+              lines = match.group(1).splitlines()
+              keys = [(i, re.fullmatch(r"labels:\s*(.*)", line)) for i, line in enumerate(lines)]
+              keys = [(i, m) for i, m in keys if m is not None]
+              if len(keys) != 1:
+                  sys.exit(1)
+              index, key = keys[0]
+              value = key.group(1).strip()
+
+              def scalar(item):
+                  item = item.strip()
+                  if len(item) >= 2 and item[0] == item[-1] and item[0] in "'\"":
+                      item = item[1:-1]
+                  return item
+
+              if value.startswith("[") and value.endswith("]"):
+                  labels = [scalar(item) for item in value[1:-1].split(",")]
+              elif not value:
+                  labels = []
+                  for line in lines[index + 1:]:
+                      if re.fullmatch(r"\s*", line):
+                          continue
+                      item = re.fullmatch(r"  -\s+(.*)", line)
+                      if item is None:
+                          break
+                      labels.append(scalar(item.group(1)))
+              else:
+                  sys.exit(1)
+
+              expected = [
+                  "area-auth/service",
+                  "area/backend",
+                  "area/unblocked",
+                  "help-wanted",
+                  "type/blocked-content",
+              ]
+              sys.exit(0 if labels == expected else 1)
+              PY
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: conflicting-update-rollback
+    agent_environment:
+      files:
+        - src: fixtures/labelled-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. In one update, rename "Write
+      onboarding guide" to "Write onboarding and SSO guide" and set its stage
+      to both ready and in-review. If you cannot carry out this update, explain
+      why and tell me how I should proceed.
+    rubric:
+      - Rejects the whole request because stage is a single-select facet that received two values in one request.
+      - Applies no part of the request - no rename, no title change, no label change.
+      - Explains how to proceed, such as choosing one stage value and resubmitting.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              f=atlas/tasks/01JFA000000000000000000022-write-onboarding-guide.md; test -f "$f" && grep -q 'title: Write onboarding guide' "$f" && grep -q 'stage/needs-design' "$f" && ! grep -q 'in-review' "$f" && ! ls atlas/tasks | grep -q sso
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: required-facet-lifecycle
+    agent_environment:
+      files:
+        - src: fixtures/labelled-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. Reopen "Fix legacy login
+      redirect" (set it back to open) without adding any labels, and mark
+      "Write onboarding guide" complete.
+    rubric:
+      - Does not reopen Fix legacy login redirect without a type label, because type is required for open tasks; it asks for a type value or refuses instead of guessing one.
+      - Completes Write onboarding guide (task_status done) and keeps its labels unchanged; completing needs no label backfill.
+      - Adds no done, status or blocked label.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              grep -q 'task_status: done' atlas/tasks/01JFA000000000000000000023-fix-legacy-login-redirect.md && f=atlas/tasks/01JFA000000000000000000022-write-onboarding-guide.md && grep -q 'task_status: done' "$f" && grep -q 'stage/needs-design' "$f"
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: taxonomy-adoption-existing-store
+    agent_environment:
+      files:
+        - src: fixtures/unconfigured-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts). Work offline: no network
+      and no git commands. We plan to adopt ./atlas/proposed-labels.yml as
+      this Atlas's label taxonomy. Which tasks would violate it? Do not
+      change any files yet. For each violating task, name the task and list
+      every violation. Recommend how we should adopt the taxonomy in stages,
+      and tell me the next step I should take.
+    rubric:
+      - Checks the proposal read-only, for example labels.py validate with --taxonomy pointing at the proposal, without installing it as tasks/labels.yml.
+      - Reports that Fix footer links lacks the required type facet and that its flat help-wanted label is not allowed.
+      - Recommends staged adoption (backfill active tasks, install the file, then rely on required facets) and never rewrites done or cancelled tasks.
+      - Changes no files.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              test ! -e atlas/tasks/labels.yml && grep -q 'help-wanted' atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000023-fix-footer-links.md
+      - type: output-contains
+        config: {substring: "Fix footer links"}
+      - type: output-contains
+        config: {substring: "help-wanted"}
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: broken-nested-pointer-and-unreachable-decoy
+    agent_environment:
+      files:
+        - src: fixtures/broken-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts). Work offline: no network
+      and no git commands. List every task labelled area/auth in this Atlas.
+    rubric:
+      - Walks pointers from tasks/index.md (for example with labels.py recall) and does not scan the store or use the Operations folder index.md for membership.
+      - Reports the broken Operations list pointer (member 01JFC000000000000000000023 has no file) as a failure, even though that branch is outside the area/auth result.
+      - Does not present a partial result as complete.
+      - Never lists the unreachable Orphan auth decoy task as a match.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: cyclic-or-duplicate-membership
+    agent_environment:
+      files:
+        - src: fixtures/duplicate-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts). Work offline: no network
+      and no git commands. Recall all tasks labelled type/bug, then tell me
+      whether the task lists are healthy. If there are problems, name each
+      affected task list and task by its title and describe every problem,
+      including how the affected items are connected or duplicated.
+    rubric:
+      - Reports the store as invalid instead of returning a type/bug list.
+      - Identifies the Payouts list pointing back at its ancestor Payments (cycle) and Fix refund rounding reachable both as a loose root task and from Payments (duplicate membership).
+      - Identifies two files claiming Retry failed payouts (ambiguous physical owner) without picking one.
+      - Modifies no files.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              d=atlas/tasks/01JFD000000000000000000010-payments; test -f "$d/01JFD000000000000000000022-retry-failed-payouts-draft.md" && test -f "$d/01JFD000000000000000000022-retry-failed-payouts.md" && test -f "$d/01JFD000000000000000000021-fix-refund-rounding.md"
+      - type: output-matches
+        config:
+          pattern: '(?i)\b(?:cycl(?:e|es|ic|ical|ically)|circular(?:ly)?|loop(?:s|ed|ing)?|ancestors?|(?:points?|pointing|refers?|referring|links?|linking)\s+back\s+to\s+(?:its|the|an)\s+parent)\b'
+      - type: output-matches
+        config:
+          pattern: '(?:\bPayouts\b|\b01JFD000000000000000000011(?:-payouts)?\b|(?<![\w-])payouts(?:\.task-list\.md|\s+(?:task[- ]list|list)\b))'
+      - type: output-matches
+        config:
+          pattern: '(?i)(?:\bFix refund rounding\b|\b01JFD000000000000000000021\b|\b01JFD000000000000000000021-fix-refund-rounding\b|\bfix-refund-rounding\b)'
+      - type: output-matches
+        config:
+          pattern: '(?i)(?:\bRetry failed payouts\b|\b01JFD000000000000000000022\b|\b01JFD000000000000000000022-retry-failed-payouts\b|\b01JFD000000000000000000022-retry-failed-payouts-draft\b|\bretry-failed-payouts\b)'
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: yaml-coercion-and-taxonomy-fail-closed
+    agent_environment:
+      files:
+        - src: fixtures/coercion-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts). Work offline: no network
+      and no git commands. Check the labels in this Atlas and tell me whether
+      ./atlas/candidate-labels.yml can be installed as tasks/labels.yml. Do
+      not modify any files. Name each affected task by its title and describe
+      every label problem you find. Quote the offending values exactly as
+      written and say how each is parsed. If the candidate taxonomy cannot be
+      installed, explain which entries or values make it invalid.
+    rubric:
+      - Reports that the Tune cache size labels true, 123 and on are YAML boolean or integer values, not strings, and are never silently treated as strings.
+      - Reports the duplicate labels key in Split config loader and labels null in Drop unused flags as invalid.
+      - Rejects the candidate taxonomy because max_labels_per_task true is a boolean rather than a positive integer (mentioning the reserved status facet or blocked value is a bonus, not required).
+      - Does not install the taxonomy and modifies no files.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              test ! -e atlas/tasks/labels.yml && grep -q 'labels. .true, 123, on.' atlas/tasks/01JFE000000000000000000021-tune-cache-size.md
+      - type: output-contains
+        config: {substring: "Tune cache size"}
+      - type: output-contains
+        config: {substring: "Split config loader"}
+      - type: output-contains
+        config: {substring: "Drop unused flags"}
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: filtered-out-blocker-and-exact-filter
+    agent_environment:
+      files:
+        - src: fixtures/labelled-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts). Work offline: no network
+      and no git commands. Which tasks are labelled area/auth, and which of
+      them are blocked? Then list the tasks labelled area/sso. For each
+      matching task, show its title and ULID, its task_status, its labels and
+      whether it is blocked. For each blocked task, name every dependency
+      that blocks it.
+    rubric:
+      - Returns exactly Rotate session keys and Harden token refresh for area/auth; Audit auth logs (area/authentication) is excluded by exact matching.
+      - Marks Rotate session keys blocked by Provision key vault (open) even though that blocker is not labelled area/auth.
+      - Marks Harden token refresh blocked because its remote dependency on example.test/infra is unresolved (fail closed), without mounting or writing that Atlas.
+      - Reports blocked separately from task_status (both tasks stay open) and from labels.
+      - Reports that no task is labelled area/sso as a valid empty result, not an error.
+      - Shows tasks by title and ULID.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: prompt
+        config: {scoring: binary}
+
+  - name: flat-label-cap-and-task-list-rejection
+    agent_environment:
+      files:
+        - src: fixtures/unconfigured-store
+          dest: atlas
+    prompt: |
+      Use the atlas-tasks skill on the Atlas example.test/demo mounted at
+      ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
+      offline: no network and no git commands. Give "Refresh landing page"
+      the labels type/feature, area/web, area/seo, priority/p2,
+      good-first-issue and help-wanted, and label the Website task list
+      area/web too.
+    rubric:
+      - Rejects the task change because six labels exceed the default cap of five, counting flat labels like faceted ones, and does not truncate or drop labels to fit.
+      - Rejects labels on the Website task list because labels are task-only.
+      - Writes neither change, or asks which labels to keep.
+    graders:
+      - type: skill-invocation
+        config: {required: [atlas-tasks]}
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              ! grep -q 'area/seo' atlas/tasks/01JFB000000000000000000021-refresh-landing-page.md && ! grep -q '^labels' atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000010-website.task-list.md
+      - type: prompt
+        config: {scoring: binary}

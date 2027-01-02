@@ -1,8 +1,8 @@
 ---
 name: atlas-tasks
-description: Use for distributed Atlas tasks — add/update/complete tasks and task lists, maintain per-Atlas tasks/index.md as the root task list, mount the atlas-tasks overlay on a user-named Atlas, and list/recall task pointers with assignees, hierarchy, task_list membership, relates_to dependency/blocks dual-write and derived blocked. Trigger on atlas-tasks, atlas-todo, tasks index, todo index, add task, add todo, complete task, list tasks, recall tasks, query tasks (deprecated alias of recall), task list, task-list, mount tasks overlay, distributed task, assignees, sub-tasks, depends_on, dependency, blocks, atlas://, ULID. Builds on core Atlas task; does not replace Governor tasks or APM HITL queues.
+description: Use for distributed Atlas tasks — add/update/complete tasks and task lists, maintain per-Atlas tasks/index.md as the root task list, mount the atlas-tasks overlay on a user-named Atlas, and list/recall task pointers with assignees, hierarchy, task_list membership, relates_to dependency/blocks dual-write and derived blocked, plus optional faceted task labels with a store taxonomy (tasks/labels.yml). Trigger on atlas-tasks, atlas-todo, tasks index, todo index, add task, add todo, complete task, list tasks, recall tasks, query tasks (deprecated alias of recall), task list, task-list, mount tasks overlay, distributed task, assignees, sub-tasks, depends_on, dependency, blocks, atlas://, ULID, task labels, faceted labels, label taxonomy, labels.yml, filter tasks by label. Builds on core Atlas task; does not replace Governor tasks or APM HITL queues.
 metadata:
-  version: "0.7.2"
+  version: "0.8.0"
   status: mvp
   work_id: 2026-10-04-atlas-tasks-task-lists
 ---
@@ -21,6 +21,8 @@ Distributed Atlas **task** discipline. Each participating Atlas has `tasks/index
 
 **v0.7.2** — CI pins the Atlas CLI smoke checkout to Atlas v0.15.0; the smokes pass on it. No page, frontmatter, schema-key or overlay change.
 
+**v0.8.0** — optional faceted **labels** on `type: task` pointers (pin 24): `<facet>/<value>` or flat kebab-case tokens, unique, ascending ASCII order, default cap 5. An optional store taxonomy `tasks/labels.yml` declares `single` / `multi` facets, allowed values, flat-label policy and `required` facets (active tasks only). `scripts/labels.py validate|recall` checks labels and the pointer graph read-only and filters recall. `task_status`, derived blocked, task lists and the overlay are unchanged. Full rules: `references/faceted-labels.md`.
+
 **v0.6.3** — the read verb is now **recall**, Atlas core's verb; **query** remains a deprecated alias routing to **list**. No page, frontmatter or schema-key change.
 
 ## Pins (normative)
@@ -36,7 +38,7 @@ Distributed Atlas **task** discipline. Each participating Atlas has `tasks/index
 9. **Blocked:** derived when any waiter `kind: dependency` target has `task_status` ∈ {`open`,`in_progress`}; `done`/`cancelled` clear; empty dependency set → not blocked. **Fail-closed remote:** unknown, unmounted, or unreadable remote target → treat as unresolved / blocked (or path error) — never “ok because missing”. No `task_status: blocked`; no separate boolean.
 10. **Status:** `task_status` is `open` | `in_progress` | `done` | `cancelled`. Duplicate = `cancelled` + `relates_to` the surviving task (not a fifth status). Task lists do not use `task_status` for membership.
 11. **Identity (v0.5+):** `task_id` **is** `atlas://<atlas_id>/tasks/<ULID>` for tasks **and** task lists → physical file named `<ULID>-<file-safe-name>` (see pin 16). `<atlas_id>` is the scheme-free canonical Atlas id; `<ULID>` is 26-character Crockford. No fragment/query. No kebab `task_id`. No kebab `display_slug`. No slug in the URI.
-12. **Human-facing:** show **title + ULID** (final path segment of the URI). Full `atlas://` URI is fine for tracing; do not invent a kebab stand-in. The file-safe name after the ULID is readable storage only — not the id.
+12. **Human-facing:** for normal successful listing, show **title + ULID** (final path segment of the URI). Full `atlas://` URI is fine for tracing; do not invent a kebab stand-in. The file-safe name after the ULID is readable storage only — not the id. When reporting errors, invalid data, refusals or other diagnostics, name every affected task or list by its title as stored on the page; the full ULID is optional. A ULID, file name or path alone is not enough unless the title cannot be read.
 13. **Hard cut (v0.3):** require `tasks/` + `task_id` / `task_status` only; do not read `todo/`, `todo_id`, or `todo_status`.
 14. **Hard cut (v0.5):** do not accept, resolve, or shim kebab `task_id`s after migrate — unknown kebab → fail closed.
 15. **Dependency targets:** `kind: dependency` / `kind: blocks` target `type: task` pointers / task ids only (not bodies, shops, quotes, or task lists). Same-Atlas or cross-Atlas via `atlas://`; fail closed otherwise.
@@ -49,6 +51,8 @@ Distributed Atlas **task** discipline. Each participating Atlas has `tasks/index
 22. **Membership dual-write (v0.6):** one skill write updates `task_list` and the list's `tasks` together. A task's `task_list` is never the root URI (loose root placement omits the field; a root target for a task is rejected before any mutation). Nested lists may set `task_list` to the root when reparented there. Pointers store the ULID URI, not the slug path. On **update**, fail closed on list self-links and list-membership cycles **before** any folder move or dual-write. Compliance walks from the root and fails if the two sides disagree, if a child list's `task_list` is not the list that points to it (including a cyclic or self list link), if a `tasks` entry is not `type: task` or `type: task-list`, or if the same ULID is already reachable in that graph.
 
 23. **List folder index (v0.7):** every non-root task-list folder holds an `index.md` generated by this skill: frontmatter `generated_by: atlas-tasks`, `task_list_page`, `title`, `description`, `origin`, `sensitivity` and **no `type`** (it is the reserved OKF directory listing, never a concept and never a second `type: task-list` file — pin 21). Body links the list page and each member (title + ULID). The list page's `tasks` stays authoritative; the index is display only and is never read for discovery or membership. Any skill write that creates a list, adds/removes/renames/moves a member, or renames the list refreshes that folder's index in the same write. A hand-written `index.md` (no `generated_by: atlas-tasks`) is left untouched and reported. Refresh with `python3 <skill>/scripts/list-folder-index.py --root <root> [--list <ULID>]`.
+
+24. **Faceted labels (v0.8):** optional `labels` on `type: task` only — rejected on every `type: task-list` (root and nested), even `labels: []`. Tokens are `<facet>/<value>` or flat, each part `^[a-z0-9]+(-[a-z0-9]+)*$`; actual YAML strings (no coercion), unique, stored in ascending ASCII order of the whole token; at most `max_labels_per_task` (default 5; flat and faceted count equally). Always rejected, whatever the taxonomy: `status/*` and `task-status/*`; any exact `blocked` component (`blocked`, `<facet>/blocked`, `blocked/*` — never substring, so `area/unblocked` is fine); lifecycle values (`open`, `done`, `in-progress`, `in_progress`, `cancelled`, `canceled`) flat or under `stage/*`, `workflow/*`, `state/*`. Optional `tasks/labels.yml` (`version: 1`, `max_labels_per_task`, `allow_unknown_facets`, `allow_flat`, `flat_allowed`, `facets` with `cardinality: single|multi`, `required`, `values`, `open_values`) is parsed strictly and fails closed; only its absence means unconfigured defaults. A `single` facet value replaces the old one atomically; two values for one `single` facet in one request reject the whole request; the final list is validated before any file mutation. `required` applies only when the resulting `task_status` is `open` or `in_progress`. Labels never change `task_status` or derived blocked (pin 9); label-only edits never rename, move or regenerate a list folder `index.md`. `python3 <skill>/scripts/labels.py validate|recall --root <root>` walks pointers per pin 22 and derives blocked over all reachable tasks before filtering. Details: `references/faceted-labels.md`.
 
 ## ULID mint (interim steward defaults)
 
@@ -71,6 +75,8 @@ Derive from the title: lowercase; replace runs of non-alphanumeric with a single
 - Do not run Autogenesis implement from this skill.
 - Do not invent a parallel primary task type.
 - Do not invent `task_status: blocked`, a stored `blocked` boolean, or a singular `assignee` field.
+- Do not store `blocked`, `status/*`, `task-status/*` or lifecycle values as labels, and do not put `labels` on task lists. Route “blocked” to a `kind: dependency` edge and lifecycle to `task_status`.
+- Do not let a label change `task_status`, derived blocked, membership or file placement; do not silently normalise, deduplicate or truncate invalid labels — reject them.
 - Do not write or require `depends_on` — use `relates_to` dependency/blocks edges; route operators with legacy lists to **migrate**.
 - Do not mint or store a kebab `display_slug` as identity.
 - Do not silently accept kebab `task_id`, legacy `todo/` indexes, or `todo_id` / `todo_status` keys — route operators to **migrate**.
@@ -91,6 +97,7 @@ Every turn emits an **activation card** first — load `references/paths/activat
    - **mount-overlay** → `references/paths/mount-overlay.md`
    - **list** / recall → `references/paths/list.md`
    - `query` (deprecated alias) → same as **list** / recall
+   - labels on add / update / list (tokens, facets, `tasks/labels.yml`, label filters) → that path **plus** `references/faceted-labels.md`
    - **migrate** — v0.2 `todo/` → `tasks/`, `depends_on` → edges, kebab → `atlas://…/ULID`, and/or ULID-only filenames → ULID-plus-name + root index as task-list → `references/paths/migrate.md`
 
 If the user says “create” or “add a todo”, still route to path **add** (canonical name is `add`).
@@ -100,7 +107,7 @@ If the user says “create” or “add a todo”, still route to path **add** (
 Atlas SCHEMA merge rejects overlay redeclaration of core `templates.by_type.task`. Extension is therefore:
 
 - `claimed_folders: ["tasks"]` on contribution `atlas-tasks`
-- skill-enforced frontmatter on `type: task` pointer pages (`task_id` as `atlas://…/ULID`, `task_status`, `assignees`, `parent`, `sub_tasks`, `task_list`, `relates_to` with dependency/blocks, `body_path`, …) — see `contributions/atlas-tasks/README.md`
+- skill-enforced frontmatter on `type: task` pointer pages (`task_id` as `atlas://…/ULID`, `task_status`, `assignees`, `parent`, `sub_tasks`, `task_list`, `relates_to` with dependency/blocks, `body_path`, optional `labels`, …) — see `contributions/atlas-tasks/README.md`
 - overlay may declare **`task-list`** as a new type (not a core redeclaration) with skill-enforced `task_id`, `tasks`, optional `task_list`
 - `SCHEMA.overlay.json` carries only Atlas contract keys (no package metadata key); the normative extension contract is `contributions/atlas-tasks/README.md`
 
@@ -112,4 +119,4 @@ Atlas SCHEMA merge rejects overlay redeclaration of core `templates.by_type.task
 
 ## Non-goals
 
-Autogenesis runtime fusion; replacing Governor/HITL queues; foreign-store writes (including remote `blocks` dual-write this cut); full realtime cross-Atlas sync; fifth status for duplicate or blocked; overlay redeclaration of core `task`; cross-Atlas parent/sub_tasks; kebab `task_id` or `display_slug` as identity; dual-read of kebab ids; legacy `todo/` read shim; keeping `depends_on` as a stored field; shops/quotes/task-lists as dependency targets; treating parent tasks as lists; store-wide scans to find lists; copying member tasks into a pointing list.
+Autogenesis runtime fusion; replacing Governor/HITL queues; foreign-store writes (including remote `blocks` dual-write this cut); full realtime cross-Atlas sync; fifth status for duplicate or blocked; overlay redeclaration of core `task`; cross-Atlas parent/sub_tasks; kebab `task_id` or `display_slug` as identity; dual-read of kebab ids; legacy `todo/` read shim; keeping `depends_on` as a stored field; shops/quotes/task-lists as dependency targets; treating parent tasks as lists; store-wide scans to find lists; copying member tasks into a pointing list; labels on task lists, label inheritance, label-driven status transitions, or blocked stored as a label.

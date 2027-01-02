@@ -13,7 +13,8 @@ Explain atlas-tasks modules without mounting or writing. Emit activation card wi
 | add | **New** task or task list (`tasks/<ULID>-<name>.md` or `.task-list.md` + folder + root/list membership). Not complete. |
 | update | Change status/title/body/relations/membership/rename without the complete ritual |
 | complete | Mark an **existing** task done. Not add. |
-| list | Recall (read) root task list and walk child lists by pointer; `query` is a deprecated alias; title + ULID; derived blocked |
+| list | Recall (read) root task list and walk child lists by pointer; `query` is a deprecated alias; title + ULID; derived blocked; optional label filters via `scripts/labels.py recall` |
+| faceted labels | `references/faceted-labels.md` — optional `labels` on tasks, `tasks/labels.yml` taxonomy, `scripts/labels.py validate` / `recall` (pin 24) |
 
 ## Field reminder (v0.6)
 
@@ -30,6 +31,15 @@ Explain atlas-tasks modules without mounting or writing. Emit activation card wi
 - derived blocked when any `kind: dependency` target is `open` or `in_progress` (or remote unresolved)
 - `task_status`: `open` | `in_progress` | `done` | `cancelled` (no `blocked`)
 - Overlay claims `tasks/`; may declare type `task-list`
+
+## Labels reminder (v0.8)
+
+- Optional `labels: []` on `type: task` only — never on task lists (not even `labels: []`)
+- Tokens: `<facet>/<value>` or flat, lowercase kebab-case; unique; ascending ASCII order; default cap 5 (flat counts)
+- Never `status/*`, `task-status/*`, any `blocked` component, or lifecycle values flat or under `stage/*` / `workflow/*` / `state/*`
+- Optional `tasks/labels.yml`: `single` / `multi` facets, `values` / `open_values`, `required` (active tasks only), `allow_flat` / `flat_allowed`
+- A `single` facet value replaces the old one atomically; conflicting values in one request are rejected
+- Labels never change `task_status` or derived blocked; label-only edits never move files or regenerate list folder `index.md`
 
 ## Authority reminder
 

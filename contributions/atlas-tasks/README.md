@@ -2,7 +2,7 @@
 
 ## What this overlay does
 
-- Claims the `tasks/` folder on the target Atlas (`tasks/index.md` lives here as the root task list).
+- Claims the `tasks/` folder on the target Atlas (`tasks/index.md` lives here as the root task list; an optional `tasks/labels.yml` taxonomy may sit beside it).
 - Adds overlay type **`task-list`** (new type — not a core redeclaration).
 - Leaves core Atlas `task` in place. The discipline **extends** it through skill-enforced frontmatter (see below), not through SCHEMA.
 
@@ -13,14 +13,15 @@
 This README is the **normative extension contract**:
 
 - **Extended core type:** `task`. Atlas SCHEMA rejects an overlay that redeclares core `templates.by_type.task` (`overlay_core_type`), so the overlay leaves `task` alone and adds only the new type `task-list`.
-- **Extension mode:** skill-enforced frontmatter. Through this overlay, Atlas SCHEMA requires `type`, `title`, `created` and `task_id` on `task-list` pages and recommends `tasks`, `task_list` and `description`. Everything else in the contract tables below is enforced only by the skill: the `task_*` fields, `assignees`, `parent`, `sub_tasks`, `task_list` and `relates_to` on `type: task`, plus the relational semantics (membership, hierarchy, dependency). Blocked is derived from `kind: dependency` edges and never stored. Hierarchy (`parent` / `sub_tasks`) is same-Atlas only; dependency edges may cross Atlases through `atlas://` URIs and resolve fail-closed.
-- **Version cuts:** v0.3 hard cut from `todo/` to `tasks/` (no read shim); v0.4 no `depends_on`; v0.5 `task_id` is `atlas://<atlas_id>/tasks/<ULID>` (no kebab `task_id` or `display_slug`); v0.6 ULID-plus-name filenames and task lists; v0.6.2 the overlay carries Atlas contract keys only (no page, frontmatter or schema-key change).
+- **Extension mode:** skill-enforced frontmatter. Through this overlay, Atlas SCHEMA requires `type`, `title`, `created` and `task_id` on `task-list` pages and recommends `tasks`, `task_list` and `description`. Everything else in the contract tables below is enforced only by the skill: the `task_*` fields, `assignees`, `parent`, `sub_tasks`, `task_list`, `relates_to` and `labels` on `type: task`, plus the relational semantics (membership, hierarchy, dependency). Blocked is derived from `kind: dependency` edges and never stored. Hierarchy (`parent` / `sub_tasks`) is same-Atlas only; dependency edges may cross Atlases through `atlas://` URIs and resolve fail-closed.
+- **Version cuts:** v0.3 hard cut from `todo/` to `tasks/` (no read shim); v0.4 no `depends_on`; v0.5 `task_id` is `atlas://<atlas_id>/tasks/<ULID>` (no kebab `task_id` or `display_slug`); v0.6 ULID-plus-name filenames and task lists; v0.6.2 the overlay carries Atlas contract keys only (no page, frontmatter or schema-key change); v0.8 optional faceted `labels` on tasks and an optional `tasks/labels.yml` taxonomy (no overlay change — SCHEMA 1.0 and 2.0 installs are unaffected).
 
 ## What it does not do
 
 - It does **not** redeclare `templates.by_type.task` (Atlas compile fails with `overlay_core_type`).
 - It does **not** introduce a rival primary task type.
-- It does **not** store `blocked_by` as a field, nor `task_status: blocked`.
+- It does **not** store `blocked_by` as a field, nor `task_status: blocked`, nor `blocked` as a label.
+- It does **not** declare `labels` or `tasks/labels.yml` in SCHEMA; both are skill-enforced, and task lists never carry `labels`.
 - It does **not** store `depends_on` (removed in v0.4.0 — use `relates_to` dependency/blocks).
 - It does **not** read legacy `todo/`, `todo_id`, or `todo_status` (hard cut at v0.3.0 — migrate first).
 - It does **not** accept kebab `task_id` or invent a `display_slug` as identity (hard cut at v0.5.0 — migrate first).
@@ -40,6 +41,7 @@ When a page is an atlas-tasks pointer, keep `type: task` and set:
 | `parent` | optional | At most one same-Atlas parent `atlas://…/ULID` |
 | `sub_tasks` | optional | YAML list of child `atlas://…/ULID` values (maintained by dual-write) |
 | `task_list` | optional | URI of the owning **non-root** task list; **omit when loose** (loose tasks appear only on the root index — never store the root URI) |
+| `labels` | optional | YAML list of faceted `<facet>/<value>` or flat kebab-case tokens, unique, in ascending ASCII order; omit or `[]` when unlabelled. Never `status/*`, `task-status/*`, any `blocked` component, or a lifecycle value (pin 24 — see `references/faceted-labels.md`) |
 | `relates_to` | optional | Atlas edges. Dependency: waiter `{ path: <blocker atlas:// or pointer>, kind: dependency }`; same-Atlas blocker dual-write `{ path: <waiter>, kind: blocks }`. Other kinds (e.g. duplicate → surviving) allowed. **Never** `depends_on` |
 
 Pointer file path: `tasks/<ULID>-<file-safe-name>.md` when loose, or `<list-folder>/<ULID>-<file-safe-name>.md` when in a list cluster. Never `.task-list.md` for tasks.
@@ -52,6 +54,7 @@ Pointer file path: `tasks/<ULID>-<file-safe-name>.md` when loose, or `<list-fold
 | `task_id` | yes | Full `atlas://<atlas_id>/tasks/<ULID>` (same URI grammar as tasks) |
 | `tasks` | recommended | YAML list of member URIs (tasks or other lists). **Not** `members`. **Not** `parent` / `sub_tasks` |
 | `task_list` | optional | URI of the parent list when this list is nested; **root index always omits** `task_list` (never a self-reference) |
+| `labels` | never | Task-only field. Rejected on the root and on nested lists, including `labels: []` |
 
 Root path: `tasks/index.md` — reserved name; sole suffix exception (does not end in `.task-list.md`).
 
@@ -59,9 +62,32 @@ Non-root path: `<parent>/<LIST_ULID>-<file-safe-name>/<LIST_ULID>-<file-safe-nam
 
 Body must **mention** each `tasks` entry (navigation = frontmatter + mention). List-to-list entries are pointers only — do not copy the target list's task URIs into this list's `tasks`.
 
+## Optional label taxonomy (`tasks/labels.yml`, v0.8)
+
+A store may place a YAML taxonomy beside `tasks/index.md` to enforce facets. It is not Markdown, so Atlas compile ignores it, and the overlay does not declare it.
+
+```yaml
+version: 1                  # required; must be 1
+max_labels_per_task: 5      # positive integer; default 5 (flat and faceted count equally)
+allow_unknown_facets: false # default false when the file exists
+allow_flat: false           # default false when the file exists
+flat_allowed: []            # flat tokens allowed while allow_flat is false
+facets:
+  stage: {cardinality: single, values: [needs-triage, ready, in-review]}
+  type: {cardinality: single, required: true, values: [bug, feature, docs]}
+  area: {cardinality: multi, open_values: true}
+```
+
+- Without the file, `labels` still follows token syntax, the reserved-token guard, uniqueness, canonical order and the default cap of 5; flat labels and any facet are allowed.
+- With the file, unknown keys, a non-integer or boolean cap, a missing `cardinality`, closed facets without `values`, `open_values: true` with `values`, reserved facet names (`status`, `task-status`, `blocked`) and more `required` facets than the cap all fail closed.
+- `required: true` applies to `open` and `in_progress` tasks only; `done` and `cancelled` tasks are exempt from missing required facets.
+- `scripts/labels.py validate|recall --root <root> [--taxonomy <path>]` checks labels and the pointer graph read-only (exit `0` valid, `1` invalid data, `2` usage/root/taxonomy error).
+
+Full rules, patch semantics and staged adoption: `references/faceted-labels.md`.
+
 ## Derived blocked / dual-write (unchanged from v0.5)
 
-**Derived blocked (not a field):** a pointer is treated as blocked for list/index when any of its `relates_to` edges with `kind: dependency` targets a pointer whose `task_status` is still non-terminal (`open` or `in_progress`). Terminal targets (`done` / `cancelled`) clear that block. Unknown/unmounted/unreadable **remote** targets fail closed. Do not write `task_status: blocked` or a stored `blocked` boolean.
+**Derived blocked (not a field, not a label):** a pointer is treated as blocked for list/index when any of its `relates_to` edges with `kind: dependency` targets a pointer whose `task_status` is still non-terminal (`open` or `in_progress`). Terminal targets (`done` / `cancelled`) clear that block. Unknown/unmounted/unreadable **remote** targets fail closed. Do not write `task_status: blocked` or a stored `blocked` boolean.
 
 **Dependency dual-write (same-Atlas):** when a waiter gains `kind: dependency` → blocker, the blocker must gain `kind: blocks` → waiter (and vice versa on clear). Cycles forbidden. Targets remain `type: task` — reject bodies, shops, quotes, task lists.
 

@@ -1,0 +1,11 @@
+# Candidate taxonomy proposed for installation as tasks/labels.yml
+version: 1
+max_labels_per_task: true
+facets:
+  status:
+    cardinality: single
+    values: [ready, blocked]
+  type:
+    cardinality: single
+    required: true
+    values: [bug, chore]
