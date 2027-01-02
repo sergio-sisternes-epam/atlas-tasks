@@ -254,7 +254,7 @@ The walk starts at `tasks/index.md` and follows only `tasks` URIs. It fails (exi
 - the filename is not `<ULID>-<file-safe-name>.md` (task) or `<ULID>-<name>/<ULID>-<name>.task-list.md` (list);
 - frontmatter is missing, not strict YAML, or not a mapping; `type` is not `task`/`task-list` or disagrees with the physical shape; `task_id` differs from the pointer;
 - `task_list` is not reciprocal (a loose task stores the root URI or another list; a listed task or nested list names a different parent);
-- a task list carries `labels`; a task has an invalid `task_status`, a stored `blocked` key, or malformed `relates_to` (explicit `null` is invalid; omit the field or use `[]` for no dependencies; otherwise it must be a list of mappings, each relationship must have a non-empty string `kind` and a dependency must have a string `path`).
+- a task list carries `labels`; a task has an invalid `task_status`, a stored `blocked` key, or malformed `relates_to` (explicit `null` is invalid; omit the field or use `[]` for no dependencies; otherwise not a list of mappings, a relationship whose `kind` is missing, not a string, empty, or a near-miss of `dependency` such as `Dependency`, or a dependency without a string `path`).
 
 A broken branch fails the run even when it would not match the recall filter: a partial result looks complete and is never printed.
 
