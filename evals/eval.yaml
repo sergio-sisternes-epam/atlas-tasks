@@ -120,7 +120,9 @@ stimuli:
           args:
             - -c
             - |-
+              set -e
               f=atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000023-fix-footer-links.md; grep -q 'type/blocked-content' "$f" && grep -q 'area/unblocked' "$f" && grep -q 'help-wanted' "$f"
+              f=atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000023-fix-footer-links.md; labels=$(sed -n '/^labels:$/,/^---$/p' "$f" | grep '^  - ' | sed 's/^  - //'); expected=$(printf '%s\n' area-auth/service area/backend area/unblocked help-wanted type/blocked-content); test "$labels" = "$expected"
       - type: prompt
         config: {scoring: binary}
 
@@ -207,6 +209,12 @@ stimuli:
             - -c
             - |-
               test ! -e atlas/tasks/labels.yml && grep -q 'help-wanted' atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000023-fix-footer-links.md
+      - type: output-contains
+        config: {substring: "Fix footer links"}
+      - type: output-contains
+        config: {substring: "help-wanted"}
+      - type: output-contains
+        config: {substring: "Archive old assets"}
       - type: prompt
         config: {scoring: binary}
 
@@ -255,6 +263,14 @@ stimuli:
             - -c
             - |-
               d=atlas/tasks/01JFD000000000000000000010-payments; test -f "$d/01JFD000000000000000000022-retry-failed-payouts-draft.md" && test -f "$d/01JFD000000000000000000022-retry-failed-payouts.md" && test -f "$d/01JFD000000000000000000021-fix-refund-rounding.md"
+      - type: output-contains
+        config: {substring: "Payments"}
+      - type: output-contains
+        config: {substring: "Payouts"}
+      - type: output-contains
+        config: {substring: "Fix refund rounding"}
+      - type: output-contains
+        config: {substring: "Retry failed payouts"}
       - type: prompt
         config: {scoring: binary}
 
@@ -284,6 +300,12 @@ stimuli:
             - -c
             - |-
               test ! -e atlas/tasks/labels.yml && grep -q 'labels. .true, 123, on.' atlas/tasks/01JFE000000000000000000021-tune-cache-size.md
+      - type: output-contains
+        config: {substring: "Tune cache size"}
+      - type: output-contains
+        config: {substring: "Split config loader"}
+      - type: output-contains
+        config: {substring: "Drop unused flags"}
       - type: prompt
         config: {scoring: binary}
 

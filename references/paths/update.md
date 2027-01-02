@@ -33,6 +33,7 @@ Change an existing task or task list without the complete ritual. Completing →
 - Clearing `task_list` on a task list so that it becomes a loose task → reject; reparent the whole list folder to the root
 - Renaming the root index away from `tasks/index.md` → reject; title edits leave that path unchanged
 - Store-wide scan to find a file → forbidden; walk from root only
+- Every refusal or rejection must explain why and give a concrete next step. For example, when a `single` facet receives conflicting values, ask which one to keep and have the user resubmit.
 
 ## Steps
 
@@ -50,4 +51,4 @@ Change an existing task or task list without the complete ritual. Completing →
 7. **Dual-write dependency sync:** unchanged from v0.5 (task targets only).
 8. Recompute derived blocked on next **list** / index refresh.
 9. **Duplicate:** prefer `task_status: cancelled` plus `relates_to` the surviving task — not a fifth status.
-10. Refresh the generated `index.md` of every non-root list folder touched by this write (membership, title, rename or folder move; pin 23): `python3 <skill>/scripts/list-folder-index.py --root <root>`. A **label-only** edit rewrites only the task pointer's frontmatter — no rename, no move, no list or root change, and **no** folder `index.md` refresh. Compile green (`index_md_present` must not fire on a list folder). After any write to a task (label patch, `task_status` change or other field), `python3 <skill>/scripts/labels.py validate --root <root>` must exit 0.
+10. Refresh the generated `index.md` of every non-root list folder touched by this write (membership, title, rename or folder move; pin 23): `python3 <skill>/scripts/list-folder-index.py --root <root>`. A **label-only** edit rewrites only the task pointer's frontmatter — no rename, no move, no list or root change, and **no** folder `index.md` refresh. Compile green (`index_md_present` must not fire on a list folder). After any write to a task (label patch, `task_status` change or other field), `python3 <skill>/scripts/labels.py validate --root <root>` must exit 0. After any label write, re-read the saved task file and compare stored labels with every requested token; report each requested label as added, already present, replaced, removed or missing. Never claim success for an absent token; fix it or report the failure.

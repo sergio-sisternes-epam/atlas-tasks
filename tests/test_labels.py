@@ -8,6 +8,7 @@ import datetime
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -177,6 +178,28 @@ class StoreCase(unittest.TestCase):
         proc = self.run_cli("recall", "--json", *args)
         self.assert_exit(proc, 0)
         return json.loads(proc.stdout)
+
+
+def available_atlas_cli():
+    explicit = os.environ.get("ATLAS_CLI")
+    if explicit and Path(explicit).is_file():
+        return explicit
+    return shutil.which("atlas")
+
+
+class FixtureCompileTest(unittest.TestCase):
+    @unittest.skipUnless(available_atlas_cli(), "Atlas CLI is not available")
+    def test_eval_fixtures_compile(self):
+        atlas_cli = available_atlas_cli()
+        command = ([sys.executable, atlas_cli] if atlas_cli.endswith(".py") else [atlas_cli])
+        fixtures = PKG / "evals" / "fixtures"
+        for store in sorted(fixtures.iterdir()):
+            if not store.is_dir():
+                continue
+            with self.subTest(store=store.name):
+                proc = subprocess.run(command + ["compile", "--root", str(store), "--dry-run"],
+                                      capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, f"stdout={proc.stdout}\nstderr={proc.stderr}")
 
 
 # ---------------------------------------------------------------------------
@@ -959,6 +982,24 @@ class CliContractTest(StoreCase):
         loose = self.tmp / "loose.yml"
         loose.write_text("version: 1\nallow_unknown_facets: true\n")
         self.assert_exit(self.run_cli("validate", "--taxonomy", str(loose)), 0)
+
+    def test_explicit_taxonomy_outside_root_is_accepted(self):
+        outside = self.tmp / "proposals" / "labels.yml"
+        outside.parent.mkdir()
+        outside.write_text("version: 1\nallow_unknown_facets: true\n")
+        self.assert_exit(self.run_cli("validate", "--taxonomy", str(outside)), 0)
+
+    def test_explicit_taxonomy_rejects_symlinked_parent_relative_and_absolute(self):
+        target = self.tmp / "real-dir"
+        target.mkdir()
+        (target / "labels.yml").write_text("version: 1\nallow_unknown_facets: true\n")
+        link = self.tmp / "linked-dir"
+        link.symlink_to(target, target_is_directory=True)
+        for requested in ("linked-dir/labels.yml", str(link / "labels.yml")):
+            with self.subTest(requested=requested):
+                proc = self.run_cli("validate", "--taxonomy", requested)
+                self.assert_exit(proc, 2)
+                self.assertIn("symlinks are not followed", proc.stderr)
 
     def test_required_facets_after_adoption(self):
         self.store.taxonomy()

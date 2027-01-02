@@ -13,6 +13,7 @@ Load `references/paths/activation.md` first. Card `path: complete`.
 
 ## Fail closed
 
+- Every refusal or rejection must explain why and give a concrete next step; do not silently skip a requested change.
 - Missing Atlas id/root → `incomplete: missing Atlas id`
 - Unknown id after pointer walk → stop; do not invent a new task via **add** unless the user explicitly asks to add one
 - Kebab id after v0.5 migrate → fail closed

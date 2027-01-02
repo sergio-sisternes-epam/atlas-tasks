@@ -174,6 +174,8 @@ Existing malformed data is never resolved by picking a winner: if a task already
 - Every task write path loads `tasks/labels.yml` before its first mutation, whether or not the request carries labels. A malformed or unreadable taxonomy stops the write.
 - **Label-only edits** rewrite only the task pointer's frontmatter: no rename, no folder move, no list or root change, and no refresh of a list folder's generated `index.md` (pin 23 refreshes only on membership, title or folder changes).
 - After any task write (labelled or not), run `python3 <skill>/scripts/labels.py validate --root <root>`; a non-zero exit means the write is not done. The validator applies required facets to omitted and empty `labels` as well.
+- After any label write, re-read the saved task file and compare its stored labels with every requested token. Report each requested label's actual outcome as **added**, **already present**, **replaced**, **removed**, or **missing**. For a replacement, also identify the old label that was replaced or removed. Never claim a label was added or kept unless it is present in the saved file; if a requested label is missing, fix the write or report the failure.
+- Every refusal or rejection (including a label patch, malformed taxonomy, invalid `task_status`, or labels on a task list) must state why and give a concrete next step. Do not invent a value to resolve a conflict; for example, ask the user to choose one value for a `single` facet and resubmit.
 
 ## 7. Recall
 
@@ -186,7 +188,7 @@ python3 <skill>/scripts/labels.py recall --root <root> --label area/auth --label
 - Discovery is the pointer walk from `tasks/index.md` (pin 20). Never a store-wide scan, generated indexes, body links or dependency edges.
 - `blocked` is derived over the **complete** reachable task registry **before** filters apply: a matching task stays blocked by a non-matching open task. Remote, unmounted, unreachable, task-list or malformed dependency targets are unresolved and block (pin 9 fail-closed). No implicit foreign mount.
 - Dependency targets resolve by identity (`atlas://<atlas_id>/tasks/<ULID>` or a bare ULID) or by a store-relative pointer path such as `tasks/<ULID>-<name>.md`. A pointer path counts only when its folder is the folder that physically owns the reached task; inside that folder a stale `<name>` still matches by ULID prefix (pin 20). Absolute paths, `.` / `..` / empty segments, backslashes, another folder, or a missing folder stay unresolved and block, even when the basename carries a reachable ULID.
-- Show title + ULID, `task_status`, derived blocked and labels. Never body prose or a file-safe name as identity.
+- Show title + ULID, `task_status`, derived blocked and labels. For each blocked task, name every blocking dependency: resolve a local blocker ULID to its title and report that title, full ULID and `task_status`; for a remote or unresolved target, show its target URI and mark it **unresolved**. Use `task_status` and `blocking_dependencies` from `recall --json`; do not infer dependencies from labels. Never body prose or a file-safe name as identity.
 
 ## 8. `scripts/labels.py` contract
 
@@ -201,7 +203,7 @@ labels.py recall   --root <atlas-root> [--taxonomy <path>] [--label <token>]...
 | Option | Meaning |
 |---|---|
 | `--root` | Atlas root holding `CONTRACT.json` (or, when absent, `SCHEMA.json`) and `tasks/index.md`. |
-| `--taxonomy` | Use this taxonomy file instead of `<root>/tasks/labels.yml`. A missing, symlinked or non-regular explicit file exits `2`; it is never treated as unconfigured. Useful for dry-running a proposed taxonomy (section 9). |
+| `--taxonomy` | Use this taxonomy file instead of `<root>/tasks/labels.yml`. A missing or non-regular explicit file, or a symlinked file or parent directory, exits `2`; it is never treated as unconfigured. A normal explicit path outside `--root` is allowed, including for a read-only dry run. Useful for dry-running a proposed taxonomy (section 9). |
 | `--label` | Exact token match; repeat for AND. Must itself be a valid, non-reserved token. |
 | `--facet` | Exact facet component (`area` matches `area/x`, not `area-auth/x` or flat `areas`); repeat for AND. |
 | `--status` | One of the four `task_status` values. Anything else (`blocked`, `duplicate`) exits `2`. |
@@ -260,6 +262,8 @@ A broken branch fails the run even when it would not match the recall filter: a 
 
 Each problem is one stderr line `error: <store-relative path>: <code>: <message>`, followed by `summary: <n> problem(s)`.
 
+When reporting a validation or recall failure, identify every affected task or list by title and either its full ULID or its store-relative path. Include every offending value exactly as `labels.py` printed it. Never abbreviate ULIDs, omit affected items, or paraphrase away the invalid value. If the title or identity cannot be resolved, name the affected path; for a root-level problem, name the affected root/list path.
+
 | Codes | Meaning |
 |---|---|
 | `labels-type`, `label-syntax`, `label-reserved`, `label-blocked`, `label-lifecycle` | Shape, grammar and reserved-token rules |
@@ -281,6 +285,10 @@ Adding a taxonomy with `required` facets to a populated store can make active ta
 3. Backfill those active tasks with path **update** (label-only edits). `done` and `cancelled` tasks need no backfill.
 4. Install the file as `tasks/labels.yml` and validate green.
 5. Only then switch facets to `required: true`, and validate again.
+
+### 9.1 Reporting an adoption check
+
+When asked which tasks would violate a proposed taxonomy, run the read-only validation and name **each** violating task by title and full ULID, with **each** reported violation. Also state which checked tasks are compliant and which are exempt; `done` and `cancelled` tasks are exempt from missing required facets. Recommend the staged adoption steps above: dry-run, backfill active tasks, install the taxonomy, then enable `required: true`. Never abbreviate ULIDs or imply that an exempt task violates a required facet.
 
 ## 10. Non-goals
 

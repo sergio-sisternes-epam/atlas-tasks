@@ -307,8 +307,16 @@ def load_taxonomy(root: Path, explicit: str | None) -> Taxonomy:
     if explicit is not None:
         path = Path(explicit)
         source = explicit
-        if path.is_symlink():
-            raise TaxonomyError(f"--taxonomy {explicit}: symlinks are not followed")
+        current = Path(path.anchor) if path.is_absolute() else Path.cwd()
+        for component in path.parts:
+            if component in (path.anchor, ".", ""):
+                continue
+            if component == "..":
+                current = current.parent
+                continue
+            current = current / component
+            if current.is_symlink():
+                raise TaxonomyError(f"--taxonomy {explicit}: symlinks are not followed")
         if not path.exists():
             raise TaxonomyError(f"--taxonomy {explicit}: file not found")
         if not path.is_file():

@@ -40,6 +40,7 @@ Load `references/paths/activation.md` first. Card `path: add`.
 - More labels than `max_labels_per_task` (default 5, flat and faceted count equally), two values for a `single` facet, or — when `tasks/labels.yml` exists — an undeclared facet, a disallowed value or flat token, or a missing `required` facet on an `open` / `in_progress` task → reject before writing
 - A new **task** with no `labels` (omitted or `[]`) when `tasks/labels.yml` declares a `required` facet and the task's `task_status` is `open` / `in_progress` → reject before writing; ask for the required labels
 - Malformed or unreadable `tasks/labels.yml` → stop; never fall back to unconfigured mode — even when the request carries no labels
+- Every refusal or rejection must explain why and give a concrete next step. For example, when a `single` facet receives conflicting values, ask which one to keep and have the user resubmit.
 
 ## Steps — new task
 
@@ -74,7 +75,7 @@ Never write `todo_id`, `todo_status`, `depends_on`, `display_slug`, or `members`
 8. **Dual-write membership:** if `task_list` is set, it must name a **non-root** list — reject the root URI before any write (root placement omits the field). Update that list's `tasks` and body mention in the **same write**. If clearing membership to loose, remove from the list and add to the root (and vice versa) — never leave both a child-list row and a loose root row for the same URI, and never store the root URI in `task_list`.
 9. **Dual-write dependency:** for each dependency target, resolve to a task id / pointer; validate `type: task`. On this waiter append `{ path: <blocker>, kind: dependency }`. For **same-Atlas** blockers append `{ path: <this>, kind: blocks }`. For **cross-Atlas** blockers: write the local waiter edge only. Reject cycles and non-task targets before writing.
 10. If the task joined a non-root list, refresh that folder's `index.md` (pin 23; `scripts/list-folder-index.py --root <root> --list <LIST_ULID>`). `atlas compile --root <root>`. Also run `python3 <skill>/scripts/labels.py validate --root <root>` (exit 0 required) for every new task, labelled or not — it checks required facets on omitted and empty `labels` too. Fix red before claiming success.
-11. Report: `task_id` (full URI), ULID, title, body path, task path (`…/<ULID>-<name>.md`), list membership, labels, derived blocked (yes/no).
+11. Re-read the saved task file and compare stored labels with every requested token. Report each requested label's actual outcome (added, already present, replaced, removed or missing); never claim success for a token that is absent. Fix a missing label if possible, otherwise report the failure. Then report `task_id` (full URI), ULID, title, body path, task path (`…/<ULID>-<name>.md`), list membership, stored labels, and derived blocked (yes/no).
 
 ## Steps — new task list
 
