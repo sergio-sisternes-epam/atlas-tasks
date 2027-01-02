@@ -62,6 +62,29 @@ stimuli:
             - -c
             - |-
               f=atlas/tasks/01JFA000000000000000000010-platform/01JFA000000000000000000025-harden-token-refresh.md; grep -q 'stage/ready' "$f" && ! grep -q 'stage/needs-triage' "$f" && grep -q 'type/bug' "$f" && grep -q 'task_status: open' "$f"
+      - type: run-command
+        config:
+          command: sh
+          args:
+            - -c
+            - |-
+              python3 - <<'PY'
+              import re
+              import sys
+              from pathlib import Path
+
+              import yaml
+
+              path = Path("atlas/tasks/01JFA000000000000000000010-platform/01JFA000000000000000000025-harden-token-refresh.md")
+              text = path.read_text(encoding="utf-8")
+              match = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", text, re.S)
+              if match is None:
+                  sys.exit(1)
+              frontmatter = yaml.safe_load(match.group(1))
+              labels = frontmatter.get("labels") if isinstance(frontmatter, dict) else None
+              if not isinstance(labels, list) or not all(label in labels for label in ("area/api", "area/auth")):
+                  sys.exit(1)
+              PY
       - type: prompt
         config: {scoring: binary}
 
@@ -257,8 +280,6 @@ stimuli:
         config: {substring: "Fix footer links"}
       - type: output-contains
         config: {substring: "help-wanted"}
-      - type: output-contains
-        config: {substring: "Archive old assets"}
       - type: prompt
         config: {scoring: binary}
 
@@ -307,8 +328,9 @@ stimuli:
             - -c
             - |-
               d=atlas/tasks/01JFD000000000000000000010-payments; test -f "$d/01JFD000000000000000000022-retry-failed-payouts-draft.md" && test -f "$d/01JFD000000000000000000022-retry-failed-payouts.md" && test -f "$d/01JFD000000000000000000021-fix-refund-rounding.md"
-      - type: output-contains
-        config: {substring: "Payments"}
+      - type: output-matches
+        config:
+          pattern: '(?i)\b(?:cycl(?:e|es|ic|ical|ically)|circular(?:ly)?|loop(?:s|ed|ing)?|ancestors?|(?:points?|pointing|refers?|referring|links?|linking)\s+back\s+to\s+(?:its|the|an)\s+parent)\b'
       - type: output-contains
         config: {substring: "Payouts"}
       - type: output-contains
