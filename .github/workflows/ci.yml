@@ -40,10 +40,11 @@ jobs:
           grep -Fx 'name: atlas-tasks' .agents/skills/atlas-tasks/SKILL.md
           apm compile --validate --target agent-skills,cursor
 
-      - name: Checkout Atlas CLI for smokes
+      - name: Checkout Atlas CLI v0.15.0 for smokes
         uses: actions/checkout@v5
         with:
           repository: sergio-sisternes-epam/atlas
+          ref: v0.15.0
           path: .ci-atlas
           sparse-checkout: |
             scripts

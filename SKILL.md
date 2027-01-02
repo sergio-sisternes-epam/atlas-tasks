@@ -19,6 +19,8 @@ Distributed Atlas **task** discipline. Each participating Atlas has `tasks/index
 
 **v0.7.1** — add an additional supported package target.
 
+**v0.7.2** — CI pins the Atlas CLI smoke checkout to Atlas v0.15.0; the smokes pass on it. No page, frontmatter, schema-key or overlay change.
+
 **v0.8.0** — optional faceted **labels** on `type: task` pointers (pin 24): `<facet>/<value>` or flat kebab-case tokens, unique, ascending ASCII order, default cap 5. An optional store taxonomy `tasks/labels.yml` declares `single` / `multi` facets, allowed values, flat-label policy and `required` facets (active tasks only). `scripts/labels.py validate|recall` checks labels and the pointer graph read-only and filters recall. `task_status`, derived blocked, task lists and the overlay are unchanged. Full rules: `references/faceted-labels.md`.
 
 **v0.6.3** — the read verb is now **recall**, Atlas core's verb; **query** remains a deprecated alias routing to **list**. No page, frontmatter or schema-key change.

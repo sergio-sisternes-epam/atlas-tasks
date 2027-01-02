@@ -33,6 +33,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SCHEMA.overlay.json` (contract keys only; SCHEMA 1.0 and 2.0 installs unaffected), the four-value `task_status`, derived blocked from `relates_to` `kind: dependency`, task-list membership, identity and filenames. Stores without labels need no migration.
 
+## [0.7.2] - 2026-12-29
+
+### Changed
+
+- CI now pins the Atlas CLI smoke checkout to Atlas v0.15.0 (`ref: v0.15.0`) instead of the Atlas default branch, so the smoke gate tests the released Atlas. `scripts/smoke-check.sh` passes on Atlas v0.15.0.
+
+### Not changed
+
+- No page, frontmatter, schema-key, or overlay change; no reinstall needed.
+
 ## [0.7.1] - 2026-11-14
 
 ### Added
@@ -195,8 +205,9 @@ First public release. No behaviour change.
   removed nested `.apm/skills/atlas-todo/`).
 - Aligned `apm.yml` version with skill metadata at `"0.2.0"`.
 
-[Unreleased]: https://github.com/sergio-sisternes-epam/atlas-tasks/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/sergio-sisternes-epam/atlas-tasks/compare/v0.7.2...HEAD
 [0.8.0]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.8.0
+[0.7.2]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.7.2
 [0.7.1]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.7.1
 [0.7.0]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.7.0
 [0.6.3]: https://github.com/sergio-sisternes-epam/atlas-tasks/releases/tag/v0.6.3
