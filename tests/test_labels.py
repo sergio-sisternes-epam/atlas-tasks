@@ -286,7 +286,7 @@ class EvalOutputMatcherTest(unittest.TestCase):
         self.assertEqual(len(patterns), 4)  # cycle plus all three affected items
         candidates = [
             ("Payouts", "01JFD000000000000000000011",
-             "01JFD000000000000000000011-payouts", "payouts"),
+             "01JFD000000000000000000011-payouts", "payouts.task-list.md"),
             ("Fix refund rounding", "01JFD000000000000000000021",
              "01JFD000000000000000000021-fix-refund-rounding", "fix-refund-rounding"),
             ("Retry failed payouts", "01JFD000000000000000000022",
@@ -297,6 +297,15 @@ class EvalOutputMatcherTest(unittest.TestCase):
             for value in variants:
                 with self.subTest(value=value):
                     self.assertIsNotNone(re.search(pattern, value))
+
+        payouts_pattern = patterns[1]
+        for value in ("Retry failed payouts", "retry-failed-payouts",
+                      "01JFD000000000000000000022-retry-failed-payouts-draft.md"):
+            with self.subTest(value=value):
+                self.assertIsNone(re.search(payouts_pattern, value))
+        self.assertIsNotNone(re.search(
+            payouts_pattern, "The payouts list points back to an ancestor"
+        ))
 
 
 # ---------------------------------------------------------------------------

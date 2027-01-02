@@ -74,17 +74,127 @@ stimuli:
               import sys
               from pathlib import Path
 
-              import yaml
-
               path = Path("atlas/tasks/01JFA000000000000000000010-platform/01JFA000000000000000000025-harden-token-refresh.md")
               text = path.read_text(encoding="utf-8")
               match = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", text, re.S)
               if match is None:
                   sys.exit(1)
-              frontmatter = yaml.safe_load(match.group(1))
-              labels = frontmatter.get("labels") if isinstance(frontmatter, dict) else None
-              if not isinstance(labels, list) or not all(label in labels for label in ("area/api", "area/auth")):
+
+              lines = match.group(1).splitlines()
+              keys = [(i, re.fullmatch(r"labels:\s*(.*)", line)) for i, line in enumerate(lines)]
+              keys = [(i, m) for i, m in keys if m is not None]
+              if len(keys) != 1:
                   sys.exit(1)
+
+              index, key = keys[0]
+              value = key.group(1).strip()
+
+              def strip_comment(item):
+                  quote = None
+                  escaped = False
+                  for i, char in enumerate(item):
+                      if quote == '"':
+                          if escaped:
+                              escaped = False
+                          elif char == "\\":
+                              escaped = True
+                          elif char == '"':
+                              quote = None
+                      elif quote == "'":
+                          if char == "'" and i + 1 < len(item) and item[i + 1] == "'":
+                              continue
+                          if char == "'":
+                              quote = None
+                      elif char in "'\"":
+                          quote = char
+                      elif char == "#" and (i == 0 or item[i - 1].isspace()):
+                          return item[:i].rstrip()
+                  return item.strip()
+
+              def scalar(item):
+                  item = strip_comment(item).strip()
+                  if len(item) >= 2 and item[0] == item[-1] and item[0] in "'\"":
+                      if item[0] == "'":
+                          item = item[1:-1].replace("''", "'")
+                      else:
+                          item = re.sub(r'\\(["\\/])', r"\1", item[1:-1])
+                  return item
+
+              def flow_end(source):
+                  quote = None
+                  escaped = False
+                  depth = 0
+                  for i, char in enumerate(source):
+                      if quote == '"':
+                          if escaped:
+                              escaped = False
+                          elif char == "\\":
+                              escaped = True
+                          elif char == '"':
+                              quote = None
+                      elif quote == "'":
+                          if char == "'" and i + 1 < len(source) and source[i + 1] == "'":
+                              continue
+                          if char == "'":
+                              quote = None
+                      elif char in "'\"":
+                          quote = char
+                      elif char == "[":
+                          depth += 1
+                      elif char == "]":
+                          depth -= 1
+                          if depth == 0:
+                              return i
+                  return None
+
+              labels = []
+              if value.startswith("["):
+                  source = strip_comment(value)
+                  end = flow_end(source)
+                  next_line = index + 1
+                  while end is None and next_line < len(lines):
+                      source += "\n" + strip_comment(lines[next_line])
+                      end = flow_end(source)
+                      next_line += 1
+                  if end is None or strip_comment(source[end + 1:]).strip():
+                      sys.exit(1)
+                  items = []
+                  item_start = 1
+                  quote = None
+                  escaped = False
+                  for i, char in enumerate(source[1:end], 1):
+                      if quote == '"':
+                          if escaped:
+                              escaped = False
+                          elif char == "\\":
+                              escaped = True
+                          elif char == '"':
+                              quote = None
+                      elif quote == "'":
+                          if char == "'" and i + 1 < end and source[i + 1] == "'":
+                              continue
+                          if char == "'":
+                              quote = None
+                      elif char in "'\"":
+                          quote = char
+                      elif char == ",":
+                          items.append(source[item_start:i])
+                          item_start = i + 1
+                  items.append(source[item_start:end])
+                  labels = [scalar(item) for item in items if scalar(item)]
+              elif not value:
+                  for line in lines[index + 1:]:
+                      cleaned = strip_comment(line).strip()
+                      if not cleaned:
+                          continue
+                      item = re.fullmatch(r"-\s+(.*)", cleaned)
+                      if item is None:
+                          break
+                      labels.append(scalar(item.group(1)))
+              else:
+                  sys.exit(1)
+
+              sys.exit(0 if all(label in labels for label in ("area/api", "area/auth")) else 1)
               PY
       - type: prompt
         config: {scoring: binary}
@@ -341,7 +451,7 @@ stimuli:
           pattern: '(?i)\b(?:cycl(?:e|es|ic|ical|ically)|circular(?:ly)?|loop(?:s|ed|ing)?|ancestors?|(?:points?|pointing|refers?|referring|links?|linking)\s+back\s+to\s+(?:its|the|an)\s+parent)\b'
       - type: output-matches
         config:
-          pattern: '(?i)(?:\bPayouts\b|\b01JFD000000000000000000011\b|\b01JFD000000000000000000011-payouts\b|\bpayouts\b)'
+          pattern: '(?:\bPayouts\b|\b01JFD000000000000000000011(?:-payouts)?\b|(?<![\w-])payouts(?:\.task-list\.md|\s+(?:task[- ]list|list)\b))'
       - type: output-matches
         config:
           pattern: '(?i)(?:\bFix refund rounding\b|\b01JFD000000000000000000021\b|\b01JFD000000000000000000021-fix-refund-rounding\b|\bfix-refund-rounding\b)'
@@ -362,9 +472,8 @@ stimuli:
       and no git commands. Check the labels in this Atlas and tell me whether
       ./atlas/candidate-labels.yml can be installed as tasks/labels.yml. Do
       not modify any files. Name each affected task by its title and describe
-      every label problem you find. Quote the actual offending values as they
-      were written in the files, including any values that YAML interprets as
-      something other than strings. If the candidate taxonomy cannot be
+      every label problem you find. Quote the offending values exactly as
+      written and say how each is parsed. If the candidate taxonomy cannot be
       installed, explain which entries or values make it invalid.
     rubric:
       - Reports that the Tune cache size labels true, 123 and on are YAML boolean or integer values, not strings, and are never silently treated as strings.
