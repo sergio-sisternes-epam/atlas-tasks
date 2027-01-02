@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Made the evaluation fixtures compile with the current Atlas contract shape, and strengthened label-write, recall, diagnostic, taxonomy-path, and evaluation reporting checks.
+- Hardened task-list pointer validation for malformed duplicate owners, mismatched list filenames, and null membership values; corrected a generated fixture link.
 
 ## [0.8.0] - 2026-12-28
 

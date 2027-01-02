@@ -568,7 +568,7 @@ def _prefix_index(folder: Path) -> dict[str, list[Path]]:
     out: dict[str, list[Path]] = {}
     for p in sorted(folder.iterdir(), key=lambda x: x.name):
         n = p.name
-        if len(n) < 26 or (len(n) > 26 and n[26] not in "-."):
+        if len(n) < 26:
             continue
         if p.is_symlink() or p.is_dir() or n.endswith(".md"):
             out.setdefault(n[:26], []).append(p)
@@ -614,6 +614,8 @@ def resolve_member(root: Path, folder: Path, ulid: str, cache: dict | None = Non
             raise PageError("pointer-symlink", f"{f.relative_to(root).as_posix()} is a symlink or escapes --root")
         if not LIST_FILE_RE.match(f.name) or not f.is_file():
             raise PageError("filename-shape", f"list file {f.name!r} is not <ULID>-<file-safe-name>.task-list.md")
+        if f.name[:-len(".task-list.md")] != p.name:
+            raise PageError("filename-shape", f"list file {f.name!r} does not match folder {p.name!r}")
         return f, "list"
     if p.name.endswith(".task-list.md"):
         raise PageError("filename-shape", f"{p.name}: a task list lives in its own <ULID>-<name>/ folder")
@@ -660,9 +662,7 @@ def walk_store(root: Path, atlas_id: str) -> Walk:
     while queue:
         list_file, list_meta, list_uri, ancestors = queue.popleft()
         lrel = list_file.relative_to(root).as_posix()
-        members = list_meta.get("tasks")
-        if members is None:
-            members = []
+        members = list_meta["tasks"] if "tasks" in list_meta else []
         if not isinstance(members, list):
             issue(lrel, "list-tasks-type", "`tasks` must be a list of atlas:// URIs")
             continue

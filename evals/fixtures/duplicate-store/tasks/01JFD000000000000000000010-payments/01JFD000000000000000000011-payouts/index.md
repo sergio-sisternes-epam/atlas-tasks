@@ -13,4 +13,4 @@ Task list page: [01JFD000000000000000000011-payouts.task-list.md](01JFD000000000
 
 ## Members
 
-- [Payments](01JFD000000000000000000010-payments.task-list.md) — `01JFD000000000000000000010` (task-list)
+- [Payments](../01JFD000000000000000000010-payments.task-list.md) — `01JFD000000000000000000010` (task-list)

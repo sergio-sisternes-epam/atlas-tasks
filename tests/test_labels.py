@@ -619,9 +619,21 @@ class WalkTest(StoreCase):
         (self.root / LIST2_DIR / f"{LIST2}-nested.task-list.md").rename(self.root / LIST2_DIR / "renamed.md")
         self.assert_invalid("pointer-broken")
 
+    def test_list_file_basename_must_match_folder(self):
+        (self.root / LIST2_DIR / f"{LIST2}-nested.task-list.md").rename(
+            self.root / LIST2_DIR / f"{LIST2}-different-name.task-list.md")
+        self.assert_invalid("filename-shape")
+
     def test_ambiguous_physical_owner(self):
         self.store.task(T1, "blocker-copy", labels=["type/bug"])
         self.assert_invalid("pointer-ambiguous")
+
+    def test_malformed_ulid_prefix_owner_is_ambiguous(self):
+        self.store.page(f"tasks/{T1}copy.md", ["type: task", f"task_id: {uri(T1)}"])
+        self.assert_invalid("pointer-ambiguous")
+        proc = self.run_cli("recall", "--json")
+        self.assert_exit(proc, 1, "pointer-ambiguous")
+        self.assertEqual(proc.stdout, "")
 
     def test_ambiguous_list_files(self):
         self.store.page(f"{LIST2_DIR}/{LIST2}-other.task-list.md", ["type: task-list", "title: Other", f"task_id: {uri(LIST2)}"])
@@ -728,6 +740,28 @@ class WalkTest(StoreCase):
         self.assert_invalid("root-task-id")
         self.store.root_index([LIST, T1, T3], extra=[f"task_list: {uri(ROOT)}"])
         self.assert_invalid("root-task-list")
+
+    def test_omitted_tasks_is_empty_but_explicit_null_is_invalid(self):
+        self.store.page("tasks/index.md", ["type: task-list", "title: Tasks index", f"task_id: {uri(ROOT)}"])
+        self.assert_exit(self.run_cli("validate"), 0)
+        for value in ("tasks: null", "tasks:"):
+            with self.subTest(value=value):
+                self.store.page("tasks/index.md", ["type: task-list", "title: Tasks index", f"task_id: {uri(ROOT)}", value])
+                self.assert_invalid("list-tasks-type")
+                proc = self.run_cli("recall", "--json")
+                self.assert_exit(proc, 1, "list-tasks-type")
+                self.assertEqual(proc.stdout, "")
+
+    def test_nested_null_tasks_is_invalid_without_recall_results(self):
+        for value in ("tasks: null", "tasks:"):
+            with self.subTest(value=value):
+                self.store.page(f"{LIST2_DIR}/{LIST2}-nested.task-list.md",
+                                ["type: task-list", "title: Nested", f"task_id: {uri(LIST2)}",
+                                 f"task_list: {uri(LIST)}", value])
+                self.assert_invalid("list-tasks-type")
+                proc = self.run_cli("recall", "--json")
+                self.assert_exit(proc, 1, "list-tasks-type")
+                self.assertEqual(proc.stdout, "")
 
     def test_labels_rejected_on_root_and_nested_task_lists(self):
         self.store.root_index([LIST, T1, T3], extra=["labels: []"])
