@@ -120,9 +120,53 @@ stimuli:
           args:
             - -c
             - |-
-              set -e
-              f=atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000023-fix-footer-links.md; grep -q 'type/blocked-content' "$f" && grep -q 'area/unblocked' "$f" && grep -q 'help-wanted' "$f"
-              f=atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000023-fix-footer-links.md; labels=$(sed -n '/^labels:$/,/^---$/p' "$f" | grep '^  - ' | sed 's/^  - //'); expected=$(printf '%s\n' area-auth/service area/backend area/unblocked help-wanted type/blocked-content); test "$labels" = "$expected"
+              python3 - <<'PY'
+              import re
+              import sys
+              from pathlib import Path
+
+              path = Path("atlas/tasks/01JFB000000000000000000010-website/01JFB000000000000000000023-fix-footer-links.md")
+              text = path.read_text()
+              match = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", text, re.S)
+              if match is None:
+                  sys.exit(1)
+              lines = match.group(1).splitlines()
+              keys = [(i, re.fullmatch(r"labels:\s*(.*)", line)) for i, line in enumerate(lines)]
+              keys = [(i, m) for i, m in keys if m is not None]
+              if len(keys) != 1:
+                  sys.exit(1)
+              index, key = keys[0]
+              value = key.group(1).strip()
+
+              def scalar(item):
+                  item = item.strip()
+                  if len(item) >= 2 and item[0] == item[-1] and item[0] in "'\"":
+                      item = item[1:-1]
+                  return item
+
+              if value.startswith("[") and value.endswith("]"):
+                  labels = [scalar(item) for item in value[1:-1].split(",")]
+              elif not value:
+                  labels = []
+                  for line in lines[index + 1:]:
+                      if re.fullmatch(r"\s*", line):
+                          continue
+                      item = re.fullmatch(r"  -\s+(.*)", line)
+                      if item is None:
+                          break
+                      labels.append(scalar(item.group(1)))
+              else:
+                  sys.exit(1)
+
+              expected = [
+                  "area-auth/service",
+                  "area/backend",
+                  "area/unblocked",
+                  "help-wanted",
+                  "type/blocked-content",
+              ]
+              sys.exit(0 if labels == expected else 1)
+              PY
       - type: prompt
         config: {scoring: binary}
 
