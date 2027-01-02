@@ -602,14 +602,19 @@ def resolve_member(root: Path, folder: Path, ulid: str, cache: dict | None = Non
         if not LIST_DIR_RE.match(p.name):
             raise PageError("filename-shape", f"list folder {p.name!r} is not <ULID>-<file-safe-name>")
         try:
-            files = [f for f in sorted(p.iterdir(), key=lambda x: x.name) if f.name.startswith(ulid) and f.name.endswith(".task-list.md")]
+            index = _prefix_index(p) if cache is None else cache.get(p)
+            if index is None:
+                index = cache[p] = _prefix_index(p)
+            candidates = index.get(ulid, [])
         except OSError as e:
             raise PageError("pointer-unreadable", f"cannot read {p.name}/: {_one_line(e)}") from None
-        if not files:
+        if not candidates:
             raise PageError("pointer-broken", f"list folder {p.name}/ has no {ulid}-<name>.task-list.md")
-        if len(files) > 1:
-            raise PageError("pointer-ambiguous", f"list folder {p.name}/ has {len(files)} list files: {[f.name for f in files]}")
-        f = files[0]
+        if len(candidates) > 1:
+            raise PageError("pointer-ambiguous", f"list folder {p.name}/ has {len(candidates)} ULID-prefixed entries: {[f.name for f in candidates]}")
+        f = candidates[0]
+        if not f.name.endswith(".task-list.md"):
+            raise PageError("pointer-broken", f"list folder {p.name}/ has no {ulid}-<name>.task-list.md")
         if f.is_symlink() or not _inside(root, f):
             raise PageError("pointer-symlink", f"{f.relative_to(root).as_posix()} is a symlink or escapes --root")
         if not LIST_FILE_RE.match(f.name) or not f.is_file():

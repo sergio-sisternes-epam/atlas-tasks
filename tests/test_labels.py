@@ -736,6 +736,25 @@ class WalkTest(StoreCase):
         self.store.page(f"{LIST2_DIR}/{LIST2}-other.task-list.md", ["type: task-list", "title: Other", f"task_id: {uri(LIST2)}"])
         self.assert_invalid("pointer-ambiguous")
 
+    def test_list_page_and_malformed_same_ulid_markdown_owner_are_ambiguous(self):
+        self.store.page(f"{LIST_DIR}/{LIST}copy.md", ["type: task", f"task_id: {uri(LIST)}"])
+        self.assert_invalid("pointer-ambiguous")
+        proc = self.run_cli("recall", "--json")
+        self.assert_exit(proc, 1, "pointer-ambiguous")
+        self.assertEqual(proc.stdout, "")
+
+    def test_list_page_and_same_ulid_task_file_are_ambiguous(self):
+        self.store.page(f"{LIST_DIR}/{LIST}-duplicate.md", ["type: task", f"task_id: {uri(LIST)}"])
+        self.assert_invalid("pointer-ambiguous")
+        proc = self.run_cli("recall", "--json")
+        self.assert_exit(proc, 1, "pointer-ambiguous")
+        self.assertEqual(proc.stdout, "")
+
+    def test_only_same_ulid_non_list_page_in_list_folder_is_broken(self):
+        (self.root / LIST_DIR / f"{LIST}-backlog.task-list.md").unlink()
+        self.store.page(f"{LIST_DIR}/{LIST}copy.md", ["type: task", f"task_id: {uri(LIST)}"])
+        self.assert_invalid("pointer-broken")
+
     def test_repeated_membership_in_same_list(self):
         self.store.root_index([LIST, T1, T3, T1])
         self.assert_invalid("pointer-duplicate")
