@@ -8,12 +8,15 @@ import datetime
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
 
 PKG = Path(__file__).resolve().parents[1]
 SCRIPT = PKG / "scripts" / "labels.py"
@@ -193,13 +196,107 @@ class FixtureCompileTest(unittest.TestCase):
         atlas_cli = available_atlas_cli()
         command = ([sys.executable, atlas_cli] if atlas_cli.endswith(".py") else [atlas_cli])
         fixtures = PKG / "evals" / "fixtures"
-        for store in sorted(fixtures.iterdir()):
-            if not store.is_dir():
-                continue
-            with self.subTest(store=store.name):
-                proc = subprocess.run(command + ["compile", "--root", str(store), "--dry-run"],
-                                      capture_output=True, text=True)
-                self.assertEqual(proc.returncode, 0, f"stdout={proc.stdout}\nstderr={proc.stderr}")
+        stores = sorted(path for path in fixtures.iterdir() if path.is_dir() and not path.name.startswith("."))
+        expected = {"broken-store", "coercion-store", "duplicate-store", "labelled-store", "unconfigured-store"}
+        self.assertTrue(expected <= {store.name for store in stores}, "one or more expected fixture stores are missing")
+        with tempfile.TemporaryDirectory() as tmp:
+            for store in stores:
+                with self.subTest(store=store.name):
+                    copy = Path(tmp) / store.name
+                    shutil.copytree(store, copy)
+                    proc = subprocess.run(command + ["compile", "--root", str(copy), "--dry-run"],
+                                          capture_output=True, text=True)
+                    self.assertEqual(proc.returncode, 0, f"stdout={proc.stdout}\nstderr={proc.stderr}")
+
+
+class FixtureNullRelatesToTest(unittest.TestCase):
+    def run_cli(self, root: Path, command: str, *args: str):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), command, "--root", str(root), *args],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+
+    def test_explicit_null_relates_to_fails_closed_but_omitted_and_empty_list_are_valid(self):
+        fixture = PKG / "evals" / "fixtures" / "labelled-store"
+        rotate_ulid = "01JFA000000000000000000021"
+        blocker_ulid = "01JFA000000000000000000024"
+        task_rel = Path("tasks") / f"{rotate_ulid}-rotate-session-keys.md"
+        blocker_rel = Path("tasks") / f"{blocker_ulid}-provision-key-vault.md"
+        dependency = (
+            "relates_to:\n"
+            f"  - path: atlas://{AID}/tasks/{blocker_ulid}\n"
+            "    kind: dependency"
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "atlas"
+            shutil.copytree(fixture, root)
+            task_path = root / task_rel
+            original = task_path.read_text(encoding="utf-8")
+            self.assertIn(dependency, original)
+            self.assertIn("title: Provision key vault", (root / blocker_rel).read_text(encoding="utf-8"))
+
+            valid = self.run_cli(root, "validate")
+            self.assertEqual(valid.returncode, 0, valid.stderr)
+            recall = self.run_cli(root, "recall", "--json")
+            self.assertEqual(recall.returncode, 0, recall.stderr)
+            row = next(item for item in json.loads(recall.stdout)["tasks"] if item["ulid"] == rotate_ulid)
+            self.assertEqual(row["title"], "Rotate session keys")
+            self.assertTrue(row["blocked"])
+            self.assertEqual(row["blocking_dependencies"], [
+                {"target": f"atlas://{AID}/tasks/{blocker_ulid}", "state": "open"}
+            ])
+
+            for replacement in ("relates_to: null", "relates_to: ~", "relates_to:"):
+                with self.subTest(relates_to=replacement):
+                    task_path.write_text(original.replace(dependency, replacement, 1), encoding="utf-8")
+                    invalid = self.run_cli(root, "validate")
+                    self.assertEqual(invalid.returncode, 1, invalid.stderr)
+                    self.assertIn(": relates-to-type:", invalid.stderr)
+                    for args in ((), ("--json",)):
+                        recalled = self.run_cli(root, "recall", *args)
+                        self.assertEqual(recalled.returncode, 1, recalled.stderr)
+                        self.assertIn(": relates-to-type:", recalled.stderr)
+                        self.assertEqual(recalled.stdout, "")
+                    walked = L.walk_store(root, L.load_atlas_id(root))
+                    self.assertEqual(
+                        L.derive_blocked(walked)[rotate_ulid],
+                        [{"target": "<invalid relates_to>", "state": "unresolved"}],
+                    )
+
+            for replacement in ("", "relates_to: []"):
+                with self.subTest(relates_to=replacement or "omitted"):
+                    modified = original.replace(dependency, replacement, 1)
+                    task_path.write_text(modified, encoding="utf-8")
+                    valid = self.run_cli(root, "validate")
+                    self.assertEqual(valid.returncode, 0, valid.stderr)
+                    recalled = self.run_cli(root, "recall", "--json")
+                    self.assertEqual(recalled.returncode, 0, recalled.stderr)
+                    row = next(item for item in json.loads(recalled.stdout)["tasks"] if item["ulid"] == rotate_ulid)
+                    self.assertFalse(row["blocked"])
+                    self.assertEqual(row["blocking_dependencies"], [])
+
+
+class EvalOutputMatcherTest(unittest.TestCase):
+    def test_duplicate_membership_graders_match_titles_ids_and_file_stems(self):
+        eval_doc = yaml.safe_load((PKG / "evals" / "eval.yaml").read_text(encoding="utf-8"))
+        stimulus = next(item for item in eval_doc["stimuli"] if item["name"] == "cyclic-or-duplicate-membership")
+        patterns = [grader["config"]["pattern"] for grader in stimulus["graders"]
+                    if grader["type"] == "output-matches"]
+        self.assertEqual(len(patterns), 4)  # cycle plus all three affected items
+        candidates = [
+            ("Payouts", "01JFD000000000000000000011",
+             "01JFD000000000000000000011-payouts", "payouts"),
+            ("Fix refund rounding", "01JFD000000000000000000021",
+             "01JFD000000000000000000021-fix-refund-rounding", "fix-refund-rounding"),
+            ("Retry failed payouts", "01JFD000000000000000000022",
+             "01JFD000000000000000000022-retry-failed-payouts",
+             "01JFD000000000000000000022-retry-failed-payouts-draft", "retry-failed-payouts"),
+        ]
+        for pattern, variants in zip(patterns[1:], candidates):
+            for value in variants:
+                with self.subTest(value=value):
+                    self.assertIsNotNone(re.search(pattern, value))
 
 
 # ---------------------------------------------------------------------------

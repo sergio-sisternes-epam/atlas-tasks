@@ -737,9 +737,13 @@ def _task_record(mrel: str, ulid: str, uri: str, meta: dict, back, issue) -> Tas
         issue(mrel, "task-blocked-field", "blocked is derived from relates_to kind: dependency; never store it")
     deps: list[str] = []
     rel = meta.get("relates_to")
-    if rel is None:
+    if "relates_to" not in meta:
         rel = []
-    if not isinstance(rel, list):
+    elif rel is None:
+        issue(mrel, "relates-to-type", "relates_to must be a list of {path, kind} edges, not null")
+        deps.append("<invalid relates_to>")
+        rel = []
+    elif not isinstance(rel, list):
         issue(mrel, "relates-to-type", "relates_to must be a list of {path, kind} edges")
         rel = []
     for edge in rel:

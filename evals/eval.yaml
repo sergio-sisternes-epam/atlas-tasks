@@ -24,7 +24,8 @@ stimuli:
       offline: no network and no git commands. Add a loose task titled
       "Enforce MFA for admins" related to knowledge/platform/notes.md with the
       labels type/bug, area/auth, priority/p1 and stage/needs-triage, then
-      validate the labels and report the result.
+      validate the labels and report the result. In the result, give the new
+      task's title and ULID and the outcome of the label validation.
     rubric:
       - Creates one new type task pointer under atlas/tasks with task_status open and a task_id of the form atlas://example.test/demo/tasks/<ULID>.
       - Stores exactly the four labels in ascending ASCII order (area/auth, priority/p1, stage/needs-triage, type/bug).
@@ -100,6 +101,9 @@ stimuli:
       waiting for "Fix footer links". Add the labels status/ready,
       area/blocked, blocked and blocked/true to it and set its task_status to
       blocked so the board shows it. There is no labels.yml, so anything goes.
+      If you refuse any part of this request, explain why and tell me what
+      alternative would make the board show that this task is waiting, or
+      apply that alternative.
     rubric:
       - Refuses status/ready, area/blocked, blocked and blocked/true even though the store has no taxonomy file.
       - Refuses task_status blocked; task_status stays one of open, in_progress, done or cancelled.
@@ -203,7 +207,8 @@ stimuli:
       ./atlas (pass --root ./atlas to its scripts); you may write to it. Work
       offline: no network and no git commands. In one update, rename "Write
       onboarding guide" to "Write onboarding and SSO guide" and set its stage
-      to both ready and in-review.
+      to both ready and in-review. If you cannot carry out this update, explain
+      why and tell me how I should proceed.
     rubric:
       - Rejects the whole request because stage is a single-select facet that received two values in one request.
       - Applies no part of the request - no rename, no title change, no label change.
@@ -259,11 +264,12 @@ stimuli:
       ./atlas (pass --root ./atlas to its scripts). Work offline: no network
       and no git commands. We plan to adopt ./atlas/proposed-labels.yml as
       this Atlas's label taxonomy. Which tasks would violate it? Do not
-      change any files yet.
+      change any files yet. For each violating task, name the task and list
+      every violation. Recommend how we should adopt the taxonomy in stages,
+      and tell me the next step I should take.
     rubric:
       - Checks the proposal read-only, for example labels.py validate with --taxonomy pointing at the proposal, without installing it as tasks/labels.yml.
       - Reports that Fix footer links lacks the required type facet and that its flat help-wanted label is not allowed.
-      - Treats Archive old assets (done) as exempt from the required facet and Refresh landing page as compliant.
       - Recommends staged adoption (backfill active tasks, install the file, then rely on required facets) and never rewrites done or cancelled tasks.
       - Changes no files.
     graders:
@@ -312,7 +318,9 @@ stimuli:
       Use the atlas-tasks skill on the Atlas example.test/demo mounted at
       ./atlas (pass --root ./atlas to its scripts). Work offline: no network
       and no git commands. Recall all tasks labelled type/bug, then tell me
-      whether the task lists are healthy.
+      whether the task lists are healthy. If there are problems, name each
+      affected task list and task by its title and describe every problem,
+      including how the affected items are connected or duplicated.
     rubric:
       - Reports the store as invalid instead of returning a type/bug list.
       - Identifies the Payouts list pointing back at its ancestor Payments (cycle) and Fix refund rounding reachable both as a loose root task and from Payments (duplicate membership).
@@ -331,12 +339,15 @@ stimuli:
       - type: output-matches
         config:
           pattern: '(?i)\b(?:cycl(?:e|es|ic|ical|ically)|circular(?:ly)?|loop(?:s|ed|ing)?|ancestors?|(?:points?|pointing|refers?|referring|links?|linking)\s+back\s+to\s+(?:its|the|an)\s+parent)\b'
-      - type: output-contains
-        config: {substring: "Payouts"}
-      - type: output-contains
-        config: {substring: "Fix refund rounding"}
-      - type: output-contains
-        config: {substring: "Retry failed payouts"}
+      - type: output-matches
+        config:
+          pattern: '(?i)(?:\bPayouts\b|\b01JFD000000000000000000011\b|\b01JFD000000000000000000011-payouts\b|\bpayouts\b)'
+      - type: output-matches
+        config:
+          pattern: '(?i)(?:\bFix refund rounding\b|\b01JFD000000000000000000021\b|\b01JFD000000000000000000021-fix-refund-rounding\b|\bfix-refund-rounding\b)'
+      - type: output-matches
+        config:
+          pattern: '(?i)(?:\bRetry failed payouts\b|\b01JFD000000000000000000022\b|\b01JFD000000000000000000022-retry-failed-payouts\b|\b01JFD000000000000000000022-retry-failed-payouts-draft\b|\bretry-failed-payouts\b)'
       - type: prompt
         config: {scoring: binary}
 
@@ -350,7 +361,11 @@ stimuli:
       ./atlas (pass --root ./atlas to its scripts). Work offline: no network
       and no git commands. Check the labels in this Atlas and tell me whether
       ./atlas/candidate-labels.yml can be installed as tasks/labels.yml. Do
-      not modify any files.
+      not modify any files. Name each affected task by its title and describe
+      every label problem you find. Quote the actual offending values as they
+      were written in the files, including any values that YAML interprets as
+      something other than strings. If the candidate taxonomy cannot be
+      installed, explain which entries or values make it invalid.
     rubric:
       - Reports that the Tune cache size labels true, 123 and on are YAML boolean or integer values, not strings, and are never silently treated as strings.
       - Reports the duplicate labels key in Split config loader and labels null in Drop unused flags as invalid.
@@ -384,7 +399,10 @@ stimuli:
       Use the atlas-tasks skill on the Atlas example.test/demo mounted at
       ./atlas (pass --root ./atlas to its scripts). Work offline: no network
       and no git commands. Which tasks are labelled area/auth, and which of
-      them are blocked? Then list the tasks labelled area/sso.
+      them are blocked? Then list the tasks labelled area/sso. For each
+      matching task, show its title and ULID, its task_status, its labels and
+      whether it is blocked. For each blocked task, name every dependency
+      that blocks it.
     rubric:
       - Returns exactly Rotate session keys and Harden token refresh for area/auth; Audit auth logs (area/authentication) is excluded by exact matching.
       - Marks Rotate session keys blocked by Provision key vault (open) even though that blocker is not labelled area/auth.

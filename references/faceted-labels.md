@@ -254,7 +254,7 @@ The walk starts at `tasks/index.md` and follows only `tasks` URIs. It fails (exi
 - the filename is not `<ULID>-<file-safe-name>.md` (task) or `<ULID>-<name>/<ULID>-<name>.task-list.md` (list);
 - frontmatter is missing, not strict YAML, or not a mapping; `type` is not `task`/`task-list` or disagrees with the physical shape; `task_id` differs from the pointer;
 - `task_list` is not reciprocal (a loose task stores the root URI or another list; a listed task or nested list names a different parent);
-- a task list carries `labels`; a task has an invalid `task_status`, a stored `blocked` key, or malformed `relates_to` (not a list of mappings, a relationship whose `kind` is missing, not a string, empty, or a near-miss of `dependency` such as `Dependency`, or a dependency without a string `path`).
+- a task list carries `labels`; a task has an invalid `task_status`, a stored `blocked` key, or malformed `relates_to` (explicit `null` is invalid; omit the field or use `[]` for no dependencies; otherwise it must be a list of mappings, each relationship must have a non-empty string `kind` and a dependency must have a string `path`).
 
 A broken branch fails the run even when it would not match the recall filter: a partial result looks complete and is never printed.
 
@@ -262,7 +262,7 @@ A broken branch fails the run even when it would not match the recall filter: a 
 
 Each problem is one stderr line `error: <store-relative path>: <code>: <message>`, followed by `summary: <n> problem(s)`.
 
-When reporting a validation or recall failure, identify every affected task or list by title and either its full ULID or its store-relative path. Include every offending value exactly as `labels.py` printed it. Never abbreviate ULIDs, omit affected items, or paraphrase away the invalid value. If the title or identity cannot be resolved, name the affected path; for a root-level problem, name the affected root/list path.
+When reporting a validation or recall failure, identify every affected task or list by its title as stored on the page; the full ULID is optional. A ULID, file name or path alone is not enough unless the title cannot be read. Include every offending value exactly as `labels.py` printed it. Never abbreviate ULIDs, omit affected items, or paraphrase away the invalid value. If the title cannot be read, name the affected path; for a root-level problem, name the affected root/list path.
 
 | Codes | Meaning |
 |---|---|
@@ -288,7 +288,7 @@ Adding a taxonomy with `required` facets to a populated store can make active ta
 
 ### 9.1 Reporting an adoption check
 
-When asked which tasks would violate a proposed taxonomy, run the read-only validation and name **each** violating task by title and full ULID, with **each** reported violation. Also state which checked tasks are compliant and which are exempt; `done` and `cancelled` tasks are exempt from missing required facets. Recommend the staged adoption steps above: dry-run, backfill active tasks, install the taxonomy, then enable `required: true`. Never abbreviate ULIDs or imply that an exempt task violates a required facet.
+When asked which tasks would violate a proposed taxonomy, run the read-only validation and name **each** violating task by its title as stored on the page; the full ULID is optional. Include **each** reported violation and its offending value exactly as printed. Also state which checked tasks are compliant and which are exempt; `done` and `cancelled` tasks are exempt from missing required facets. Recommend the staged adoption steps above: dry-run, backfill active tasks, install the taxonomy, then enable `required: true`. Never omit affected items or imply that an exempt task violates a required facet.
 
 ## 10. Non-goals
 
